@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import re
 
 from boss_harness.context import ContextBudgetExceeded, describe_request
 from boss_harness.item_content import wire_text
@@ -54,6 +55,11 @@ BRANCH_SUMMARY_SYSTEM = SUMMARY_SYSTEM + (
     "本次来源是用户切换分支时放弃的探索分支；摘要将附在新分支上下文中供后续回合参考。"
     "请写明该分支尝试了什么、得到哪些结论、哪些操作已执行或结果未知、尚未完成的事项；"
     "逐条标注「平台事实」（来自工具结果）或「模型判断」，不要把被放弃分支的计划当作当前分支待办。"
+)
+#: 固定分节提示由应用在生成摘要时附加，避免改变 `SUMMARY_SYSTEM` 既有的预算公式契约。
+SUMMARY_SKELETON_INSTRUCTION = (
+    "输出必须保留固定四节，标题与顺序为「## Active work」「## Constraints」「## Decisions」「## Context」；"
+    "没有内容的节只写 None，不得省略标题或改变顺序；标识符与引号内的逐字值必须原样保留。"
 )
 
 
@@ -169,3 +175,406 @@ def summary_source_fits_request_limit(source: str, config: ModelConfig,
             return True
         previous = "\x00" * planner.character_limit
     return False
+
+
+#: 压缩摘要固定分节（集合与顺序均由代码校验）。空节写占位词，避免模型省略章节后
+#: 下游只能看到一段任意 Markdown；这里只约定摘要文本形态，不改变会话协议或检查点结构。
+SUMMARY_SECTIONS = ("Active work", "Constraints", "Decisions", "Context")
+SUMMARY_SECTION_PLACEHOLDER = "None"
+#: 关键节硬行数上限。超过时按保留前 N-1 行加显式截断标记处理，绝不静默丢行。
+SUMMARY_SECTION_LINE_LIMITS = {
+    "Active work": 12,
+    "Constraints": 8,
+    "Decisions": 8,
+    "Context": 12,
+}
+#: 单次硬事实回收最多追加上限；超出的条目在同一节写明未回收数量。
+SUMMARY_HARD_FACT_MAX_LINES = 8
+#: 摘要总长度硬上限。与 `summary_is_degenerate` 的退化文本判定互补：后者拒绝空/占位/过短
+#: 响应，本节结构校验拒绝缺少四节骨架或全空的响应，上限则显式拒绝总长超限的摘要。
+SUMMARY_MAX_CHARACTERS = 12_000
+
+_SECTION_ALIASES = {
+    "active work": "Active work",
+    "activework": "Active work",
+    "当前工作": "Active work",
+    "当前进展": "Active work",
+    "进行中": "Active work",
+    "constraints": "Constraints",
+    "constraint": "Constraints",
+    "约束": "Constraints",
+    "约束条件": "Constraints",
+    "限制": "Constraints",
+    "decisions": "Decisions",
+    "decision": "Decisions",
+    "决策": "Decisions",
+    "已做决策": "Decisions",
+    "context": "Context",
+    "上下文": "Context",
+    "背景": "Context",
+    "关键上下文": "Context",
+}
+_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}(?:\s+|$)")
+_BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_QUOTE_PAIRS = {
+    '"': '"',
+    "'": "'",
+    "“": "”",
+    "‘": "’",
+    "「": "」",
+    "『": "』",
+    "`": "`",
+}
+_QUOTED_PATTERNS = (
+    re.compile(r'"([^"\n]{1,200})"'),
+    re.compile(r"(?<![A-Za-z])'([^'\n]{1,200})'(?![A-Za-z])"),
+    re.compile(r"“([^”\n]{1,200})”"),
+    re.compile(r"‘([^’\n]{1,200})’"),
+    re.compile(r"「([^」\n]{1,200})」"),
+    re.compile(r"『([^』\n]{1,200})』"),
+    re.compile(r"`([^`\n]{1,200})`"),
+)
+_IDENTIFIER_PATTERNS = (
+    re.compile(r"https?://[^\s<>\"'`“”‘’「」『』]+"),
+    re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    re.compile(r"(?<![A-Za-z0-9_./-])/(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+"),
+    re.compile(
+        r"(?<![A-Za-z0-9_./-])(?=[A-Za-z0-9_./-]*[A-Za-z])"
+        r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+(?![A-Za-z0-9_/-])"
+    ),
+    re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?![A-Za-z0-9_])"),
+    re.compile(r"(?<![A-Za-z0-9_])[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*(?![A-Za-z0-9_])"),
+    re.compile(
+        r"(?<![A-Za-z0-9_.])[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+"
+        r"(?![A-Za-z0-9_])"
+    ),
+    re.compile(
+        r"(?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*[A-Za-z])(?=[A-Za-z0-9_.-]*\d)"
+        r"[A-Za-z0-9][A-Za-z0-9_.-]{2,}(?![A-Za-z0-9_.-])"
+    ),
+)
+_IDENTIFIER_TRAILING = ".,;:!?)]}，。；：！？）】、-"
+_FACT_STOPWORDS = frozenset({
+    "none", "null", "true", "false", "todo", "tbd", "n/a", "and/or", "he/she", "it's",
+})
+
+
+class SummaryLimitExceeded(ValueError):
+    """摘要规范化后超过显式总长度或布局硬上限。"""
+
+
+class SummarySkeletonError(ValueError):
+    """摘要缺少固定四节中的实质内容（不代表 `summary_is_degenerate` 的重复判定）。"""
+
+
+@dataclass(frozen=True)
+class SummaryHardFact:
+    """从摘要中确定性提取的硬事实：所属分节、标签与逐字字面量。"""
+
+    section: str
+    label: str
+    value: str
+
+
+def _section_heading(line: str) -> tuple[str, str] | None:
+    stripped = line.strip()
+    if stripped.startswith("#"):
+        body = stripped.lstrip("#").strip().rstrip("#").strip()
+    elif stripped.startswith("**") and stripped.endswith("**") and stripped.count("**") == 2:
+        body = stripped[2:-2].strip()
+    elif stripped.startswith("__") and stripped.endswith("__") and stripped.count("__") == 2:
+        body = stripped[2:-2].strip()
+    else:
+        return None
+    remainder = ""
+    for separator in (":", "："):
+        if separator in body:
+            body, remainder = body.split(separator, 1)
+            body, remainder = body.strip(), remainder.strip()
+            break
+    section = _SECTION_ALIASES.get(" ".join(body.split()).casefold())
+    if section is None:
+        return None
+    return section, remainder
+
+
+def _is_placeholder_line(line: str) -> bool:
+    stripped = _BULLET_RE.sub("", line.strip()).strip()
+    return stripped.casefold() == SUMMARY_SECTION_PLACEHOLDER.casefold()
+
+
+def _parse_summary_sections(text: str) -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {section: [] for section in SUMMARY_SECTIONS}
+    current = SUMMARY_SECTIONS[0]
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _HEADING_RE.match(line) or (
+            line.startswith(("**", "__")) and line.endswith(("**", "__"))
+            and line.count("**") + line.count("__") == 2
+        ):
+            heading = _section_heading(line)
+            if heading is None:
+                # 未知标题不保留为第五节；其后内容归入当前节，输出始终只有固定四节。
+                continue
+            current, remainder = heading
+            if remainder and not _is_placeholder_line(remainder):
+                sections[current].append(remainder)
+            continue
+        if _is_placeholder_line(line):
+            continue
+        sections[current].append(line)
+    return sections
+
+
+def _render_summary_sections(sections: dict[str, list[str]]) -> str:
+    rendered = []
+    for section in SUMMARY_SECTIONS:
+        lines = sections.get(section, [])
+        body = "\n".join(lines) if lines else SUMMARY_SECTION_PLACEHOLDER
+        rendered.append(f"## {section}\n{body}")
+    return "\n\n".join(rendered)
+
+
+def canonicalize_summary(text: str) -> str:
+    """把摘要文本规范为固定四节骨架；纯函数，不读写会话或模型状态。
+
+    识别标准 `## Active work` / `## Constraints` / `## Decisions` / `## Context` 标题
+    （兼容常见中文别名与缺失/重复标题）：按固定顺序重排，空节写入 `None`，
+    标题前或未知内容归入当前节。不解析、不修改正文中的事实与 Markdown 列表。
+    """
+    if not isinstance(text, str):
+        raise TypeError("摘要必须是字符串")
+    return _render_summary_sections(_parse_summary_sections(text))
+
+
+def _normalize_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
+def _clean_label(raw: str) -> str:
+    label = raw.strip().strip("*_`").strip()
+    label = " ".join(label.split())
+    recovered = re.fullmatch(r"保留(?:硬)?事实(?:[（(](.*)[）)])?", label)
+    if recovered is not None:
+        inner = recovered.group(1)
+        label = " ".join(inner.split()) if inner else ""
+    if not label or len(label) > 40:
+        return ""
+    if not re.fullmatch(r"[\w\s\u4e00-\u9fff（）()·&/+-]+", label, re.UNICODE):
+        return ""
+    return label
+
+
+def _line_label(line: str) -> tuple[str, str]:
+    """返回展示标签与归一化标签键；无法确定标签时二者都为空。"""
+    stripped = _BULLET_RE.sub("", line.strip()).strip()
+    stripped = stripped.strip("*_`").strip() if stripped.startswith("**") else stripped
+    separator_at = -1
+    for index, char in enumerate(stripped):
+        if char in ":：":
+            separator_at = index
+            break
+    if separator_at <= 0:
+        return "", ""
+    raw_label, remainder = stripped[:separator_at].strip(), stripped[separator_at + 1:].strip()
+    if remainder.startswith("//") or raw_label.casefold() in {"http", "https", "ftp", "file", "mailto"}:
+        return "", ""
+    label = _clean_label(raw_label)
+    if not label:
+        return "", ""
+    return label, _normalize_label(label)
+
+
+def _quoted_inner(token: str) -> str:
+    if len(token) >= 2 and token[0] in _QUOTE_PAIRS and token[-1] == _QUOTE_PAIRS[token[0]]:
+        return token[1:-1]
+    return ""
+
+
+def _trim_identifier(token: str) -> str:
+    trimmed = token.rstrip(_IDENTIFIER_TRAILING)
+    return trimmed
+
+
+def _valid_identifier(token: str) -> bool:
+    if token.startswith(("http://", "https://")):
+        return 8 <= len(token) <= 300
+    if "@" in token:
+        return 6 <= len(token) <= 200
+    if len(token) < 4 or len(token) > 160:
+        return False
+    if token.casefold() in _FACT_STOPWORDS:
+        return False
+    if token.startswith("/") and token.count("/") < 2:
+        return False
+    if "/" in token and all(len(part) <= 1 for part in token.split("/")):
+        return False
+    if set(token) <= {"."}:
+        return False
+    return True
+
+
+def _line_facts(line: str, section: str, label: str) -> list[SummaryHardFact]:
+    found: list[SummaryHardFact] = []
+    occupied: list[tuple[int, int]] = []
+    seen: set[str] = set()
+    for pattern in _QUOTED_PATTERNS:
+        for match in pattern.finditer(line):
+            token = match.group(0)
+            inner = _quoted_inner(token)
+            if not inner.strip() or inner.strip().casefold() == SUMMARY_SECTION_PLACEHOLDER.casefold():
+                continue
+            key = "quote:" + inner
+            if key in seen:
+                continue
+            seen.add(key)
+            occupied.append(match.span())
+            found.append(SummaryHardFact(section, label, token))
+    identifiers: list[tuple[int, int, int, str]] = []
+    for order, pattern in enumerate(_IDENTIFIER_PATTERNS):
+        for match in pattern.finditer(line):
+            start, end = match.span()
+            token = _trim_identifier(match.group(0))
+            if not _valid_identifier(token):
+                continue
+            identifiers.append((start, -(end - start), order, token))
+    identifiers.sort(key=lambda item: (item[0], item[1], item[2]))
+    for start, _, _, token in identifiers:
+        end = start + len(token)
+        if any(start < used_end and end > used_start for used_start, used_end in occupied):
+            continue
+        if token in seen:
+            continue
+        seen.add(token)
+        occupied.append((start, end))
+        found.append(SummaryHardFact(section, label, token))
+    found.sort(key=lambda fact: line.find(fact.value))
+    return found
+
+
+def extract_hard_facts(summary: str) -> tuple[SummaryHardFact, ...]:
+    """确定性提取摘要中的标识符与引号逐字值；纯函数，不访问外部状态。"""
+    if not isinstance(summary, str):
+        raise TypeError("摘要必须是字符串")
+    sections = _parse_summary_sections(summary)
+    facts: list[SummaryHardFact] = []
+    seen: set[tuple[str, str]] = set()
+    for section in SUMMARY_SECTIONS:
+        for line in sections[section]:
+            label, _ = _line_label(line)
+            for fact in _line_facts(line, section, label):
+                key = (fact.label.casefold(), fact.value)
+                if key in seen:
+                    continue
+                seen.add(key)
+                facts.append(fact)
+    return tuple(facts)
+
+
+def _fact_present(fact: SummaryHardFact, text: str) -> bool:
+    token = fact.value
+    inner = _quoted_inner(token)
+    if inner:
+        return token in text or inner in text
+    if "/" in token:
+        boundary = rf"(?<![A-Za-z0-9_./-]){re.escape(token)}(?![A-Za-z0-9_./-])"
+    else:
+        boundary = (rf"(?<![A-Za-z0-9_.-]){re.escape(token)}"
+                    r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_])")
+    return re.search(boundary, text) is not None
+
+
+def recover_hard_facts(new_summary: str, previous_summary: str, *,
+                       max_facts: int = SUMMARY_HARD_FACT_MAX_LINES) -> str:
+    """把上一版摘要丢失的硬事实确定性补回新摘要（纯函数）。
+
+    上一版中的标识符、引号内逐字值若未出现在新摘要，且其所在行标签没有在新摘要出现
+    同标签更新行，则按原分节补回。同标签更新行视为用户/模型对该标签的明确改写，豁免
+    旧事实；任何已有事实都不会重复追加。超出 `max_facts` 时明确写明未回收数量。
+    """
+    if not isinstance(new_summary, str) or not isinstance(previous_summary, str):
+        raise TypeError("摘要必须是字符串")
+    if type(max_facts) is not int or max_facts <= 0:
+        raise ValueError("硬事实回收行数上限必须是正整数")
+    if not previous_summary.strip():
+        return new_summary
+    new_sections = _parse_summary_sections(new_summary)
+    new_text = _render_summary_sections(new_sections)
+    updated_labels = {
+        normalized
+        for section in SUMMARY_SECTIONS
+        for line in new_sections[section]
+        for label, normalized in (_line_label(line),)
+        if label
+    }
+    missing: list[SummaryHardFact] = []
+    seen: set[tuple[str, str]] = set()
+    for fact in extract_hard_facts(previous_summary):
+        key = (fact.label.casefold(), fact.value)
+        if key in seen:
+            continue
+        seen.add(key)
+        if fact.label and _normalize_label(fact.label) in updated_labels:
+            continue
+        if _fact_present(fact, new_text):
+            continue
+        missing.append(fact)
+    if not missing:
+        return new_summary
+    keep = max_facts if len(missing) <= max_facts else max_facts - 1
+    kept, omitted = missing[:keep], missing[keep:]
+    recovered: dict[str, list[str]] = {section: [] for section in SUMMARY_SECTIONS}
+    for fact in kept:
+        if fact.label:
+            recovered[fact.section].append(f"- 保留事实（{fact.label}）：{fact.value}")
+        else:
+            recovered[fact.section].append(f"- 保留事实：{fact.value}")
+    if omitted:
+        recovered["Context"].append(f"- 保留事实：另有 {len(omitted)} 项因行数上限未回收")
+    for section in SUMMARY_SECTIONS:
+        new_sections[section].extend(recovered[section])
+    return _render_summary_sections(new_sections)
+
+
+def enforce_summary_limits(summary: str, *,
+                           character_limit: int = SUMMARY_MAX_CHARACTERS) -> str:
+    """执行关键节硬行数截断与总长度硬上限；纯函数，两种处置都显式可审计。
+
+    超过单节行数上限时保留前 `上限-1` 行并追加一行截断标记；规范化后的总长度超过
+    `character_limit` 或 `SUMMARY_MAX_CHARACTERS` 时抛出 `SummaryLimitExceeded`。
+    """
+    if not isinstance(summary, str):
+        raise TypeError("摘要必须是字符串")
+    if type(character_limit) is not int or character_limit <= 0:
+        raise ValueError("摘要字符上限必须是正整数")
+    effective_limit = min(character_limit, SUMMARY_MAX_CHARACTERS)
+    sections = _parse_summary_sections(summary)
+    for section in SUMMARY_SECTIONS:
+        limit = SUMMARY_SECTION_LINE_LIMITS[section]
+        lines = sections[section]
+        if len(lines) <= limit:
+            continue
+        kept = lines[:max(0, limit - 1)]
+        marker = f"- （本节已截断：原有 {len(lines)} 行，保留 {len(kept)} 行）"
+        sections[section] = [*kept, marker]
+    rendered = _render_summary_sections(sections)
+    if len(rendered) > effective_limit:
+        raise SummaryLimitExceeded(
+            f"摘要总长度 {len(rendered)} 超过硬上限 {effective_limit} 字符"
+        )
+    return rendered
+
+
+def finalize_compaction_summary(summary: str, previous_summary: str = "", *,
+                                character_limit: int = SUMMARY_MAX_CHARACTERS) -> str:
+    """压缩摘要的唯一收口：固定骨架规范化、硬事实回收、行数与总长硬上限。"""
+    if not isinstance(summary, str) or not isinstance(previous_summary, str):
+        raise TypeError("摘要必须是字符串")
+    canonical = canonicalize_summary(summary)
+    sections = _parse_summary_sections(canonical)
+    if not any(sections[section] for section in SUMMARY_SECTIONS):
+        raise SummarySkeletonError("摘要固定四节全部为空，缺少实质内容")
+    recovered = recover_hard_facts(canonical, previous_summary)
+    return enforce_summary_limits(recovered, character_limit=character_limit)

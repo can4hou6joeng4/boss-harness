@@ -161,6 +161,7 @@ Verify request policy boundaries  scripts/check_request_policy.py
 Verify usage boundaries  scripts/check_usage.py
 Verify startup diagnostics boundaries  scripts/check_startup_diagnostics.py
 Verify summary planning boundaries  scripts/check_summary.py
+Verify summary skeleton and hard facts  scripts/check_summary_skeleton.py
 Verify summary issue  scripts/check_summary_issue.py
 Verify compaction policy boundaries  scripts/check_compaction.py
 Verify compaction preview  scripts/check_compaction_preview.py

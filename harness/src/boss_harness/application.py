@@ -59,7 +59,10 @@ from boss_harness.snapshot_store import MAX_SNAPSHOT_BYTES, SnapshotStore, read_
 from boss_harness.request_snapshot import RequestSnapshotStore
 from boss_harness.tool_results import MAX_PAGE_BYTES, project_item, read_result_chunk, wire_size
 from boss_harness.tool_bundle import ToolBundle
-from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_REQUESTS, SummaryPlanner,
+from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_CHARACTERS,
+                                  SUMMARY_MAX_REQUESTS, SUMMARY_SKELETON_INSTRUCTION,
+                                  SUMMARY_SYSTEM, SummaryLimitExceeded, SummaryPlanner,
+                                  SummarySkeletonError, finalize_compaction_summary,
                                   summary_is_degenerate, summary_source_fits_request_limit)
 from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed
 from boss_harness.settings import load_auto_compaction, save_auto_compaction
@@ -2987,8 +2990,9 @@ class ApplicationService:
         config: ModelConfig = job["config"]
         thread_id = job["threadId"]
         capabilities = self.model_catalog.resolve(config.provider, config.model)
-        planner = (SummaryPlanner(source, config, capabilities) if system is None
-                   else SummaryPlanner(source, config, capabilities, system=system))
+        planner = SummaryPlanner(source, config, capabilities,
+                                 system=(SUMMARY_SYSTEM if system is None else system)
+                                 + SUMMARY_SKELETON_INSTRUCTION)
         offset, summary = 0, ""
         for index in range(1, SUMMARY_MAX_REQUESTS + 1):
             if job["cancel"].is_set():
@@ -3030,6 +3034,18 @@ class ApplicationService:
                 break
         else:
             raise _CompactionFailure("COMPACTION_REQUEST_LIMIT", "摘要达到 32 次模型请求上限，未写入检查点")
+        previous_summary = job.get("previousSummary")
+        if not isinstance(previous_summary, str):
+            previous_summary = ("" if job.get("kind") == "branchSummary"
+                                else self.context.current_checkpoint_summary(thread_id))
+        try:
+            summary = finalize_compaction_summary(
+                summary, previous_summary,
+                character_limit=min(planner.character_limit, SUMMARY_MAX_CHARACTERS))
+        except SummaryLimitExceeded as exc:
+            raise _CompactionFailure("COMPACTION_TOO_LARGE", str(exc)) from None
+        except SummarySkeletonError as exc:
+            raise _CompactionFailure("COMPACTION_SUMMARY_DEGENERATE", str(exc)) from None
         return summary, planner
 
     def _run_compaction(self, job: dict) -> None:

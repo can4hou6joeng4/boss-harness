@@ -1201,6 +1201,12 @@ class ContextService:
         items, checkpoint, _ = self._history_snapshot(thread_id, entries)
         return self._history_projection(items, checkpoint, self._branch_summaries(thread_id, entries))
 
+    def current_checkpoint_summary(self, thread_id: str) -> str:
+        """返回当前有效检查点的摘要正文；没有检查点或检查点无效时返回空串。"""
+        entries = self._entries(thread_id, None)
+        _, checkpoint, _ = self._history_snapshot(thread_id, entries)
+        return checkpoint["summary"] if checkpoint is not None else ""
+
     def _branch_summaries(self, thread_id: str, entries: list[dict]) -> list[dict]:
         """Abandoned-branch summaries on the projected branch, each anchored after its target turn."""
         return self._branch_summary_scan(thread_id, entries)[0]
