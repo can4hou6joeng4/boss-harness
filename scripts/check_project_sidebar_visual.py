@@ -151,10 +151,10 @@ DECLARATION_CONTRACT = {
     (".project-sidebar-surface", ("@media (max-width: 699px)",)): {
         "position": "absolute",
         "left": "var(--rail-width)",
-        "top": "var(--height-titlebar)",
+        "top": "0",
         "bottom": "4px",
         "z-index": "50",
-        "width": "248px",
+        "width": "min(248px, calc(100vw - var(--rail-width) - 4px))",
         "border-radius": "var(--radius-xl) 0 0 var(--radius-xl)",
         "box-shadow": "12px 0 28px color-mix(in srgb, var(--cpui-scrim) 20%, transparent)",
     },

@@ -65,6 +65,7 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .sidebar-footer-link kbd { margin-left: auto; }
 .sidebar-footer-link:hover { color: var(--text-main); }
 .main-canvas { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; background: var(--bg-window); display: flex; flex-direction: column; border: 0; border-radius: 0; }
+.main-canvas:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: -2px; }
 .popover-anchor { position: relative; }
 .ui-popover { position: absolute; top: calc(100% + 5px); left: 0; width: max-content; min-width: 210px; max-width: min(320px,80vw); padding: 5px; border: 1px solid var(--border-color); z-index: 150; backdrop-filter: blur(24px); text-align: left; animation: menuAppear .12s ease; }
 .ui-popover.align-right { left: auto; right: 0; }

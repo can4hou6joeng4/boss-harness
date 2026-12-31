@@ -64,6 +64,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 领域 | 脚本 |
 | --- | --- |
 | 桌面焦点回退 | [`check_inline_confirm_focus.py`](#check_inline_confirm_focuspy) |
+| 窄窗侧栏抽屉 | [`check_narrow_sidebar.py`](#check_narrow_sidebarpy) |
 | 工作区组件 | [`check_workspace_template_grid.py`](#check_workspace_template_gridpy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
@@ -1313,7 +1314,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_diff_review_target.py`
 
-`scripts/check_diff_review_target.py` 核对变更审阅弹窗的临时状态与目标会话：`diffReviewVisit.ts` 把可见性与文件下标、对比模式放在同一个状态对象里，可见性变化时开启新一次审阅并复位；`diffReviewVisible()` 只在打开时绑定的会话与当前会话一致时显示弹窗。结构侧固定 `UnifiedDiffModal` 在渲染期同步、由 `visit` 派生下标与模式，`App` 在打开时固定目标、背景会话切换时渲染期关闭并释放目标，反向断言不得回到独立 `useState` 或直接用开关渲染。行为侧用 Node 直接加载真实模块核对 15 个用例：复位、幂等、分别切换、目标缺失、会话不匹配与无活动会话。共 30 项结构、15 项行为。
+`scripts/check_diff_review_target.py` 核对变更审阅弹窗的临时状态与目标会话：`diffReviewVisit.ts` 把可见性与文件下标、对比模式放在同一个状态对象里，可见性变化时开启新一次审阅并复位；`diffReviewVisible()` 只在打开时绑定的会话与当前会话一致时显示弹窗。结构侧固定 `UnifiedDiffModal` 在渲染期同步、由 `visit` 派生下标与模式，`App` 在打开时固定目标、背景会话切换时由 `useEffect` 收起弹窗并释放目标，反向断言不得回到独立 `useState` 或直接用开关渲染。行为侧用 Node 直接加载真实模块核对 15 个用例：复位、幂等、分别切换、目标缺失、会话不匹配与无活动会话。共 30 项结构、15 项行为。
 
 ### `check_llms_txt.py`
 
@@ -1615,6 +1616,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 `scripts/check_session_state.py` 核对会话异步归属：`sessionState.ts` 只在对象身份相同时允许 resume 元数据写回，续接提示必须同时匹配 threadId 与 sourceTurnId。行为侧用 Node 直接加载真实模块核对 11 个用例，覆盖字段相同但对象不同、空值、单字段不匹配与额外字段。共 13 项结构、11 项行为。
 
+### `check_narrow_sidebar.py`
+
+`scripts/check_narrow_sidebar.py` 核对窄窗侧栏抽屉的断点、遮罩、主区 `inert` 与焦点交接：`sidebarDrawer.ts` 固定 `(max-width: 699px)` 查询与 240px / 320px 窄窗判定、宽窗进入窄窗自动收起而扩宽不覆盖已关闭状态、关闭来源决定焦点交回主区输入区或切换按钮，以及弹窗未关闭时的延迟补焦点与侧栏浮层归属判断。`App.tsx` 监听媒体查询与 resize，抽屉打开时 Esc 先关闭抽屉且不计入双击回溯，不改动 Popover / Modal 的 Esc 优先顺序；`AppShell.tsx` 显示遮罩、主区 `inert` 并把焦点移入抽屉或交回目标；`project-sidebar.css` 的 699px 抽屉宽度受视口约束且使用 CPUI scrim 遮罩。行为侧用 Node 直接加载真实模块核对 39 个用例，并对越界变异做反向核对。共 156 项结构、47 项行为。
+
 ### `check_sidebar_visibility.py`
 
 `scripts/check_sidebar_visibility.py` 核对侧栏会话可见性与「待你处理」分组：隐藏开关关闭时过滤隐藏会话、开启时原样返回；归档与未归档分组互斥并遵守隐藏开关；隐藏计数只统计列表内会话并按 id 去重；失败、中断、暂停队列项与待审批调用分别进入待处理判定，已归档会话不入分组。归档空提示用总归档数与可见归档数区分「没有已归档的聊天」与「已归档聊天都已隐藏」，`ProjectSidebar.tsx` 不得把总归档数当作可见数；归档总数大于零而可见数为零时，空提示旁提供「显示已隐藏的聊天」按钮，点击设置 `showHidden` 偏好，条目出现、按钮消失后把焦点交给仍存在的「已归档」标题；`replica.css` 保留按钮与分组标题的焦点描边。隐藏计数按 `showArchived` 排除不会因开启隐藏开关而出现的归档会话。行为侧用 Node 直接加载真实模块核对 36 个用例。共 49 项结构、36 项行为。
@@ -1762,7 +1767,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_sidechat_visual.py`
 
-`scripts/check_sidechat_visual.py` 核对快速提问浮窗的 CPUI scoped visual contract：保留 modeless `role="dialog"`、预览 / 实时模式、输入法与 Escape / Enter 边界、提交禁用、唯一 `data-side-chat-send`、发送结束焦点回执、长度 / 连接 / 失败播报和既有 attempt token；样式限定 `.sidechat-surface` 及明确后代，使用 CPUI surface、foreground、muted、border、accent、warning、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫解析完整 CSS selector / media 区块，拒绝逗号或前缀越界、通配后代、危险 runtime、外部资源、硬编码颜色、旧主题变量、`!important`、零时长动效、inline style 以及 `app.css` / `replica.css` 中 SideChat 旧级联回流；相似 class 不误报，且不改变 IPC、RPC、网络、存储、审批或登录边界。共 14 项结构、22 项行为。
+`scripts/check_sidechat_visual.py` 核对快速提问浮窗的 CPUI scoped visual contract：保留 modeless `role="dialog"`、预览 / 实时模式、输入法与 Escape / Enter 边界、提交禁用、唯一 `data-side-chat-send`、发送结束焦点回执、长度 / 连接 / 失败播报和既有 attempt token；样式限定 `.sidechat-surface` 及明确后代，使用 CPUI surface、foreground、muted、border、accent、warning、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫解析完整 CSS selector / media 区块，拒绝逗号或前缀越界、通配后代、危险 runtime、外部资源、硬编码颜色、旧主题变量、`!important`、零时长动效、inline style 以及 `app.css` / `replica.css` 中 SideChat 旧级联回流；相似 class 不误报，关闭时尚有在途提交时记下一次性的静态未确认提示，重开快速提问后提示先核对会话且不会自动重试；且不改变 IPC、RPC、网络、存储、审批或登录边界。共 14 项结构、24 项行为。
 
 ### `check_thread_empty_visual.py`
 

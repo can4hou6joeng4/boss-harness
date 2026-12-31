@@ -21,7 +21,7 @@ FORBIDDEN = (
     re.compile(r"@import\b|\burl\s*\(", re.I),
     re.compile(r"(?:transition|animation)\s*:\s*none\b", re.I),
     re.compile(r"(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*?\b0(?:\.0+)?(?:s|ms)\b", re.I),
-    re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\s*\(|\b(?:red|blue|white|black|fuchsia)\b", re.I),
+    re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\s*\(|(?<![-\w])(?:red|blue|white|black|fuchsia)(?![-\w])", re.I),
 )
 
 

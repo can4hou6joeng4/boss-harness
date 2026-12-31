@@ -1,3 +1,7 @@
+## 0.2.0-rc.1702 - 2026-12-31
+
+- 修复窄窗侧栏遮挡、焦点交接与桌面交互细节（[Issue #5169](https://github.com/can4hou6joeng4/boss-harness/issues/5169)、[Issue #5102](https://github.com/can4hou6joeng4/boss-harness/issues/5102)）：新增 `data/sidebarDrawer.ts`，以与 CSS 断点一致的 `(max-width: 699px)` 媒体查询监听窗口并由 resize 兜底，进入窄窗自动收起侧栏且扩宽不覆盖已关闭状态；窄窗打开侧栏时作为覆盖正文的抽屉，显示 CPUI scrim 遮罩并让主区 `inert`，焦点移入抽屉，Esc、点击遮罩或再次点击切换按钮均可关闭，关闭后焦点回到切换按钮，从抽屉选择会话或新建聊天后回到主区输入区，Esc 不触发双击回溯且保留 Popover / Modal 优先顺序；699px 下抽屉 `top: 0`、宽度受视口约束，240px / 320px 无横向溢出。快速提问关闭时尚有在途提交会记一次性未确认提示，重开只提示先核对会话、不自动重试；全局快捷键 effect 移除未使用的 `handleNewTask` 依赖，Diff 弹窗关闭改由 `useEffect` 驱动、与分支弹窗一致。新增 `scripts/check_narrow_sidebar.py` 固定断点、遮罩、`inert`、焦点交接与 Esc 顺序，并同步技术参考与桌面 / 用户指南。验证：`npm run typecheck`、`npm run build` 与 `python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt`（全部 476 个检查脚本）通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1701 - 2026-12-31
 
 - 摘要输出被截断时判失败并按五档删减旧工具结果重试（[Issue #5570](https://github.com/can4hou6joeng4/boss-harness/issues/5570)）：`summary.py` 新增 `SUMMARY_REMOVAL_PERCENTAGES = (0, 10, 20, 50, 100)`、`summary_is_truncated` 与 `prune_summary_source`，只按最旧优先比例移除成功 `toolCall` 的结果 / 模型结果字段并标记 `resultPruned`，保留材料头、检查点、非工具消息、失败 / 未知终态结果、调用参数与错误；`application.py` 的 `_stream_compaction` 对 `stop_reason="length"` 判 `COMPACTION_SUMMARY_TRUNCATED` 且不写检查点，`_generate_compaction` 在每档重新规划来源并跨档累计请求次数，仅截断失败进入下一档、五档耗尽返回明确可操作错误；重试成功后仍经 `finalize_compaction_summary` 执行四节骨架、硬事实回收与长度上限校验。自动压缩按预算分级，`threshold` 且请求在预算内为非必须，失败发出 `context/compactionFailed` 后可跳过，超窗 / `budget` 等必须压缩失败保留原历史并返回 `ContextCompactionFailed`。扩展 `check_summary.py` 与 `check_application_compaction.py`（含截断重试、五档耗尽、必须 / 非必须与原历史保留），同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md`。验证：`scripts/check_summary.py`、`scripts/check_summary_skeleton.py`、`scripts/check_application_compaction.py`、全量 `scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 475 个检查脚本、`npm run typecheck` 与 `npm run build` 通过。候选号不代表已发布。
@@ -40,6 +44,7 @@
 ## 0.2.0-rc.1692 - 2026-12-31
 
 - 新建项目弹窗迁移 CPUI scoped surface 并补齐桌面稳定事实（[Issue #5233](https://github.com/can4hou6joeng4/boss-harness/issues/5233)、[Issue #5261](https://github.com/can4hou6joeng4/boss-harness/issues/5261)、[Issue #5354](https://github.com/can4hou6joeng4/boss-harness/issues/5354)）：新建项目弹窗 `ModalSurface` 追加 `.new-project-surface`、表单追加 `.new-project-form`，新增 `apps/desktop/src/renderer/src/styles/new-project.css`，以 CPUI 语义令牌统一名称输入、说明、危险提示与创建按钮，并覆盖 640px 窄窗与 `prefers-reduced-motion`，保留名称长度上限、超限 `role="alert"` 播报、空名称禁用与创建回调。新增 `scripts/check_new_project_visual.py` 守卫并接入 manifest 与技术参考；`scripts/check_project_dialogs.py` 同步更新项目弹窗契约计数。`docs/DESKTOP_GUIDE.md` 补充新建项目弹窗视觉、任务队列面板视觉与全局错误 / 重连提示条目（队列面板与 toast 既有实现及守卫未改动）。验证：`npm run typecheck`、`npm run build`、`scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt`（472 个检查脚本）通过。候选号不代表已发布。
+
 
 ## 0.2.0-rc.1691 - 2026-12-31
 

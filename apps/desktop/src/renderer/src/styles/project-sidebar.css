@@ -25,7 +25,12 @@
   border-bottom: 1px solid color-mix(in srgb, var(--cpui-border) 72%, transparent);
 }
 
+.project-sidebar-surface .project-sidebar-header > .popover-anchor {
+  min-width: 0;
+}
+
 .project-sidebar-surface .workspace-brand {
+  min-width: 0;
   min-height: var(--cpui-control-height-md);
   gap: var(--cpui-space-2);
   padding: 0 var(--cpui-space-1);
@@ -54,6 +59,13 @@
 .project-sidebar-surface .sidebar-archived-section h2:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: calc(var(--cpui-focus-ring-width) * -1);
+}
+
+.project-sidebar-surface .workspace-brand-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .project-sidebar-surface .workspace-brand svg {
@@ -263,12 +275,28 @@
   .project-sidebar-surface {
     position: absolute;
     left: var(--rail-width);
-    top: var(--height-titlebar);
+    top: 0;
     bottom: 4px;
     z-index: 50;
-    width: 248px;
+    width: min(248px, calc(100vw - var(--rail-width) - 4px));
     border-radius: var(--radius-xl) 0 0 var(--radius-xl);
     box-shadow: 12px 0 28px color-mix(in srgb, var(--cpui-scrim) 20%, transparent);
+  }
+
+  .project-sidebar-surface:not(.is-collapsed) {
+    display: flex;
+  }
+
+  .project-sidebar-surface ~ .sidebar-drawer-backdrop {
+    position: absolute;
+    left: var(--rail-width);
+    top: 0;
+    right: 4px;
+    bottom: 4px;
+    z-index: 49;
+    border: 0;
+    border-radius: var(--radius-xl);
+    background: color-mix(in srgb, var(--cpui-scrim) 42%, transparent);
   }
 
   .project-sidebar-surface .project-sidebar-header {
