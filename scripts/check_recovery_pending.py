@@ -423,6 +423,52 @@ def _ownership_checks() -> int:
     return checked
 
 
+def _close_timeout_dirty_checks() -> int:
+    """关闭收尾返回布尔值：只有真正完成收尾才清除稳定标记，worker 超时保持 dirty。"""
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        state = Path(directory) / "state"
+        workspace = Path(directory) / "workspace"
+        workspace.mkdir()
+        service = _service(state, workspace)
+        try:
+            service.close()
+            checked += _expect_value(
+                recovery.load_recovery_state(state).get("lastExit"), "clean", "正常关闭写 clean")
+        finally:
+            service.close()
+    with TemporaryDirectory() as directory, _clean_environment():
+        state = Path(directory) / "state"
+        workspace = Path(directory) / "workspace"
+        workspace.mkdir()
+        service = _service(state, workspace)
+        gate = threading.Event()
+        worker = threading.Thread(target=gate.wait, args=(5.0,), daemon=True,
+                                  name="close-timeout-probe")
+        worker.start()
+        cancel = threading.Event()
+        with service.connections.lock:
+            service.connections.active["close-timeout"] = (worker, cancel)
+        try:
+            started = time.monotonic()
+            service.close()
+            elapsed = time.monotonic() - started
+            checked += _expect_value(
+                recovery.load_recovery_state(state).get("lastExit"), "dirty", "关闭超时保持 dirty")
+            checked += _expect_value(service._base_bridge_close_clean, False, "关闭超时不写干净收尾")
+            checked += _expect_value(service._base_bridge_close_done.is_set(), False,
+                                     "关闭超时未进入资源收尾")
+            checked += _expect_value(worker.is_alive(), True, "未协作 worker 仍在运行")
+            checked += _expect_value(elapsed < 4.0, True, "关闭等待受预算约束")
+        finally:
+            gate.set()
+            worker.join(3.0)
+            with service.connections.lock:
+                service.connections.active.pop("close-timeout", None)
+        checked += _expect_value(worker.is_alive(), False, "关闭探针 worker 最终退出")
+    return checked
+
+
 def _check_documentation(structures: int, behaviors: int) -> None:
     reference = (ROOT / "docs/TECHNICAL_REFERENCE.md").read_text(encoding="utf-8")
     if "scripts/check_recovery_pending.py" not in reference:
@@ -445,6 +491,33 @@ def _check_structures() -> int:
     clean_index = application.find("mark_clean_exit(self.state_dir)")
     if clean_index < application.find("self._close_application_resources_if_idle(deadline)"):
         raise ValueError("启动恢复清单结构变化：mark_clean_exit 必须在收尾之后")
+    checked += 1
+    if application.count("mark_clean_exit(self.state_dir)") != 1:
+        raise ValueError("启动恢复清单结构变化：mark_clean_exit 只能有一处")
+    checked += 1
+    if "def _close_application_resources_if_idle(self, deadline: float | None = None) -> bool:" not in application:
+        raise ValueError("启动恢复清单结构变化：idle 收尾必须返回布尔值")
+    checked += 1
+    for fragment in (
+        "if not self.runtimes.closed:\n            return False",
+        "if not self.connections.is_idle():\n            return False",
+        "bridge_clean = self.bridge_lifecycle.close(self.tools, deadline=deadline)",
+        "clean = bool(bridge_clean)",
+        "self._base_bridge_close_clean = clean",
+        "clean = self._close_application_resources_if_idle(deadline)",
+        "if clean:\n            try:\n                mark_clean_exit(self.state_dir)",
+        "deadline 预算耗尽 → 走 dirty 分支",
+    ):
+        if fragment not in application:
+            raise ValueError(f"启动恢复清单结构变化：缺少收尾片段 {fragment}")
+        checked += 1
+    wait_branch = application[application.find("if wait_for_close:"):]
+    wait_branch = wait_branch[:wait_branch.find("clean = False")]
+    if "if not self._base_bridge_close_done.wait(" not in wait_branch or "return False" not in wait_branch:
+        raise ValueError("启动恢复清单结构变化：等待分支超时必须返回 False")
+    checked += 1
+    if "return self._base_bridge_close_clean" not in wait_branch:
+        raise ValueError("启动恢复清单结构变化：等待分支须返回共享收尾结果")
     checked += 1
     # recovery/list 注册且处理器存在。
     if '"recovery/list": self.on_recovery_list,' not in application:
@@ -482,7 +555,8 @@ def _check_structures() -> int:
 def main() -> int:
     structures = _check_structures()
     behaviors = sum((_candidate_checks(), _parameter_checks(), _eligible_candidate_checks(),
-                     _decision_via_continue_checks(), _state_marker_checks(), _ownership_checks()))
+                     _decision_via_continue_checks(), _state_marker_checks(), _ownership_checks(),
+                     _close_timeout_dirty_checks()))
     _check_documentation(structures, behaviors)
     print(f"启动恢复清单一致：{structures} 项结构、{behaviors} 项行为")
     return 0

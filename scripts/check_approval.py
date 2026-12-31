@@ -81,6 +81,9 @@ NOTIFY_ORDER = (
     "if request_id:",
     "self.server.cancel_request(request_id)",
     'if method != "approval/requested" or not self._bidirectional:',
+    'if method == "approval/requested":',
+    'payload["onlineDecision"] = False',
+    "return self.events.emit(method, payload)",
     "event = self.events.emit(method, payload, publish=False)",
     'request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)',
     'approval_id = payload["approvalId"]',
@@ -223,6 +226,9 @@ def _check_structures() -> tuple[int, int]:
     checked += 1
     if notify.count("self.server.cancel_request(request.id)") != 1:
         raise ValueError("_notify_runner 的复查分支必须且只能取消一次服务端审批请求")
+    checked += 1
+    if notify.count('payload["onlineDecision"] = False') != 1:
+        raise ValueError("_notify_runner 的非双向通道分支必须且只能标注一次只读裁决")
     checked += 1
     early_end = notify.index("def completed")
     early = notify[notify.index('if job["runner"].approval_settled(approval_id):'):early_end]
@@ -474,7 +480,8 @@ def _server_pending(server: JsonRpcServer) -> dict[str, Any]:
 
 class _Probe:
     def __init__(self, directory: str, *, timeout: float = 60.0,
-                 handler_result: Callable[[], ToolResult] | None = None) -> None:
+                 handler_result: Callable[[], ToolResult] | None = None,
+                 bidirectional: bool = True) -> None:
         root = Path(directory)
         workspace = root / "workspace"
         workspace.mkdir()
@@ -487,7 +494,7 @@ class _Probe:
             self.service.on_initialize({
                 "clientInfo": {"name": "approval-probe", "version": "1.0"},
                 "protocolVersion": "0.2.0",
-                "capabilities": {"bidirectionalRequests": True},
+                "capabilities": {"bidirectionalRequests": bidirectional},
             })
             self.service.on_initialized(None)
             self.thread_id = self.service.on_thread_start({})["thread"]["id"]
@@ -617,6 +624,7 @@ def _before_registration_decision() -> int:
                 checked += _expect_value(set(pending), {request_id}, "登记前服务端 pending")
                 request_future = pending[request_id][0]
                 checked += _expect_value(dict(probe.service._server_approvals), {}, "登记前审批映射")
+                checked += _expect_value("onlineDecision" in frame["params"], False, "双向审批事件不加只读标记")
                 checked += _expect_value(probe.runner.approval_settled(approval_id), False, "登记前未裁决")
                 checked += _expect_value(len(probe.runner._pending_approvals), 1, "登记前等待项")
                 checked += _expect_value(
@@ -932,8 +940,72 @@ def _outcome_unknown() -> int:
     return checked
 
 
+def _non_bidirectional_approval() -> int:
+    checked = 0
+    with tempfile.TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory, bidirectional=False)
+        try:
+            emitted: list[tuple[str, dict[str, Any]]] = []
+            original_emit = probe.service.events.emit
+
+            def capture(method: str, params: dict | None = None, **kwargs: Any) -> dict[str, Any]:
+                event = original_emit(method, params, **kwargs)
+                emitted.append((method, event))
+                return event
+
+            probe.service.events.emit = capture
+            thread, outcome = _start_tool(probe)
+            try:
+                deadline = time.monotonic() + THREAD_WAIT_SECONDS
+                frame: dict[str, Any] | None = None
+                while time.monotonic() < deadline:
+                    notices = [event for method, event in emitted if method == "approval/requested"]
+                    if notices:
+                        frame = notices[0]
+                        break
+                    if not thread.is_alive():
+                        break
+                    time.sleep(0.01)
+                if frame is None:
+                    raise ValueError("审批行为超时：非双向审批通知未发出")
+                params = frame["params"]
+                approval_id = params["approvalId"]
+                checked += _expect_value(params.get("onlineDecision"), False, "非双向审批标记只读")
+                checked += _expect_value(
+                    len([method for method, _event in emitted if method == "approval/requested"]),
+                    1, "非双向审批只发一条通知")
+                checked += _expect_value(_server_pending(probe.server), {}, "非双向不建服务端请求")
+                checked += _expect_value(dict(probe.service._server_approvals), {}, "非双向不登记映射")
+                with probe.runner._approval_lock:
+                    pending_ids = tuple(probe.runner._pending_approvals)
+                checked += _expect_value(pending_ids, (approval_id,), "非双向等待本地裁决")
+                answer = probe.service.on_approval_respond(
+                    {"approvalId": approval_id, "approved": True})
+                checked += _expect_value(answer, {
+                    "approvalId": approval_id, "approved": True, "accepted": True,
+                    "durable": True, "executionPending": True,
+                }, "非双向审批经 RPC 裁决回执")
+                result = _finish_tool(thread, outcome, "非双向审批")
+                checked += _expect_value(result.is_error, False, "非双向审批经 RPC 后执行")
+                checked += _expect_value(len(probe.handler_calls), 1, "非双向审批只执行一次")
+                final = probe.final_item()
+                checked += _expect_value(
+                    ((final.get("approval") or {}).get("decision"), final.get("status")),
+                    ("approve", "completed"), "非双向审批终态")
+                checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "非双向审批无泄漏")
+            finally:
+                probe.runner._cancel.set()
+                if thread.is_alive():
+                    probe.runner.interrupt()
+                    thread.join(THREAD_WAIT_SECONDS)
+        finally:
+            probe.close()
+    return checked
+
+
 def _registration_checks() -> int:
     return sum((
+        _non_bidirectional_approval(),
         _before_registration_decision(),
         _after_registration_decision(),
         _immediate_approval(),

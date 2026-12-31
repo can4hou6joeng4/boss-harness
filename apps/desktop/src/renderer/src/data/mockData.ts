@@ -143,6 +143,8 @@ export interface ApprovalData {
   approvalId?: string;
   /** 内核给出的到期时间（Unix 秒已换算为 epoch 毫秒）；缺失或非法时不显示倒计时。 */
   deadline?: number;
+  /** false 表示当前通道不支持在线裁决，审批卡只读并提示走 approval/respond RPC。 */
+  onlineDecision?: boolean;
 }
 
 export interface PlanData {

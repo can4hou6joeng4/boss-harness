@@ -6,11 +6,13 @@ export function approvalUnconfirmedNotice(reason?: string, action: "审批" | "�
 }
 
 /** 审批卡按钮不可提交的原因；`null` 表示可以提交。 */
-export type ApprovalBlockReason = "archived" | "submitted" | "selfPending" | "otherPending" | "missingId";
+export type ApprovalBlockReason = "archived" | "offline" | "submitted" | "selfPending" | "otherPending" | "missingId";
 
 export interface ApprovalBlockInput {
   /** 内核审批标识；示例模式下的本地卡片允许缺省。 */
   approvalId?: string;
+  /** 当前通道不支持在线裁决（非双向通道）；只能走 approval/respond RPC 或其他路径。 */
+  onlineDecision?: boolean;
   /** 真实内核会话必须带审批标识，缺省时不能退回示例模式的本地裁决。 */
   simulateLocal: boolean;
 }
@@ -29,6 +31,7 @@ export function approvalBlockReason(
   input: ApprovalBlockInput,
 ): ApprovalBlockReason | null {
   if (archived) return "archived";
+  if (input.onlineDecision === false) return "offline";
   if (!input.simulateLocal && !input.approvalId) return "missingId";
   if (submitted) return "submitted";
   if (pendingMessageId === null) return null;

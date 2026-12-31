@@ -30,6 +30,8 @@ export interface HarnessEvent {
     consequential?: boolean; approval?: ApprovalState;
     /** approval/requested 的等待截止时间；缺失或非法时审批卡不显示倒计时。 */
     deadline?: number;
+    /** false 表示当前通道不支持在线裁决；缺省或 true 表示可在线裁决。 */
+    onlineDecision?: boolean;
     /** toolCall/completed 的内核测量耗时（毫秒）；旧内核不返回。 */
     durationMs?: number;
     eventCursor?: string; eventId?: string; clientUserMessageId?: string;
@@ -147,6 +149,7 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
       item = { ...item, approval: { approvalId, toolName: itemToolName(params.toolName),
         description: itemText(params.summary) ?? "该操作需要你的批准", params: plainRecord(params.params) ?? {},
         consequential: approvalConsequential(params.consequential),
+        ...(params.onlineDecision === false ? { onlineDecision: false } : {}),
         ...(deadline !== undefined ? { deadline } : {}) } };
       break;
     }
@@ -167,6 +170,7 @@ export function autoApprovalTarget(
 ): { approvalId: string; toolName: string } | null {
   if (event.method !== "approval/requested" || !remembered) return null;
   const params = event.params ?? {};
+  if (params.onlineDecision === false) return null;
   if (approvalConsequential(params.consequential)) return null;
   const approvalId = typeof params.approvalId === "string" && params.approvalId ? params.approvalId : undefined;
   const toolName = typeof params.toolName === "string" && params.toolName ? params.toolName : undefined;

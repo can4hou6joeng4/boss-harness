@@ -40,14 +40,18 @@ BRIDGE_FRAGMENTS = (
     'export function toApproval(state: ApprovalState): NonNullable<MessageItem["approval"]> {',
     "const value = plainRecord(state) ?? {};",
     "consequential: approvalConsequential(value.consequential),",
+    "...(value.onlineDecision === false ? { onlineDecision: false } : {}),",
 )
 
 EVENTS_FRAGMENTS = (
+    "onlineDecision?: boolean;",
     "consequential: approvalConsequential(params.consequential),",
+    "...(params.onlineDecision === false ? { onlineDecision: false } : {}),",
     "export function autoApprovalTarget(",
     "event: HarnessEvent, remembered: ReadonlySet<string> | undefined,",
     "): { approvalId: string; toolName: string } | null {",
     'if (event.method !== "approval/requested" || !remembered) return null;',
+    "if (params.onlineDecision === false) return null;",
     "if (approvalConsequential(params.consequential)) return null;",
     'const approvalId = typeof params.approvalId === "string" && params.approvalId ? params.approvalId : undefined;',
     'const toolName = typeof params.toolName === "string" && params.toolName ? params.toolName : undefined;',
@@ -77,8 +81,10 @@ APP_FRAGMENTS = (
 
 CONVERSATION_FRAGMENTS = (
     "const remember = !approval.consequential && (approvalSubmission.remember[msgId] || false);",
-    "disabled={Boolean(item.approval.consequential)}",
+    "disabled={Boolean(item.approval.consequential) || item.approval.onlineDecision === false}",
     '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>',
+    "item.approval.onlineDecision === false &&",
+    "当前通道不支持在线裁决，请使用 approval/respond RPC 或其他路径处理这条审批。",
 )
 
 EVENTS_ORDERED = (
@@ -86,6 +92,7 @@ EVENTS_ORDERED = (
     (
         "export function autoApprovalTarget(",
         'if (event.method !== "approval/requested" || !remembered) return null;',
+        "if (params.onlineDecision === false) return null;",
         "if (approvalConsequential(params.consequential)) return null;",
         'const approvalId = typeof params.approvalId === "string" && params.approvalId ? params.approvalId : undefined;',
         'const toolName = typeof params.toolName === "string" && params.toolName ? params.toolName : undefined;',

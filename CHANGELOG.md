@@ -1,3 +1,11 @@
+## 0.2.0-rc.1706 - 2026-12-31
+
+- 加固桥接生命周期清理（[Issue #5075](https://github.com/can4hou6joeng4/boss-harness/issues/5075)）：`BridgeLifecycle.close()` 接受共享关闭 deadline（默认 2 秒，与 `application.close()` 一致），closer 在独立守护线程中执行，阻塞的 closer 不会拖住调用线程或 idle 收尾链；只有 closer 正常返回才登记为已关闭，失败不登记且后续调用可在剩余预算内重试，重复关闭在有界期限内等待首次完成事件，清理异常只记录类型名。`BoundedProcessOutput._write` 与溢出排空路径各有独立单调期限，到期置 `_stop`、关闭 stdin 并记为 abandoned，`join()` 在未 settled 时自行置 `_stop`。同步更新 `docs/TECHNICAL_REFERENCE.md` 与相关契约检查。
+- 非双向通道审批标注只读（[Issue #5078](https://github.com/can4hou6joeng4/boss-harness/issues/5078)）：内核在 `_bidirectional=False` 发出 `approval/requested` 时附带 `onlineDecision: false` 且不创建服务端审批请求，双向连接行为不变；协议类型同步可选字段，桌面端据此拒绝自动批准与记住选择、禁用裁决按钮并提示使用 `approval/respond` RPC 或其他路径，审批卡不再悬置为可点击。更新 `docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与相关检查。
+- 关闭与协议边界收尾（[Issue #5079](https://github.com/can4hou6joeng4/boss-harness/issues/5079)）：非 POSIX 读取回退改用可中止循环与 `read1` / `read` 兼容访问，可由 `abort()` / `_stop` 打断并记为 abandoned；`TrackedAbort.start()` 预置 `worker = None`，启动失败按 `worker is None or worker.ident is None` 判定，去掉 `locals()` 推断；超长帧仍按既有传输边界断开并已由技术参考明确说明。
+- 关闭超时保留 dirty 退出标记（[Issue #5092](https://github.com/can4hou6joeng4/boss-harness/issues/5092)）：`_close_application_resources_if_idle()` 返回布尔值并通过共享标志记录是否完成真实收尾，`close()` 只在返回真时写 clean 退出标记；关闭 deadline 预算耗尽或连接 worker 超时未退出时保留 dirty，供下次启动按不稳定重启恢复。`docs/TECHNICAL_REFERENCE.md` 与恢复契约检查同步补充回归场景。
+- 验证：`npm run typecheck`、`npm run build` 与 `scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 478 个检查脚本通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1705 - 2026-12-31
 
 - 新增招聘写操作确定性账本（[Issue #5571](https://github.com/can4hou6joeng4/boss-harness/issues/5571)）：`boss_hr_greet` / `boss_hr_resume` 等外部不可逆写操作此前依赖模型摘要记忆，摘要漏记或误写状态会造成重复投递或误报成功。新增纯函数模块 `write_ledger.py`，基于活动分支检查点已覆盖条目中的写工具调用与审批 / 执行状态确定性生成有界账本，覆盖「已执行成功 / 用户拒绝，未执行 / 未执行 / 执行失败 / 结果未知，需核对」五态，按调用身份归并修订、保持稳定顺序与幂等；账本只记录工具名、回合 / 调用 / 条目 ID 与状态，不读取原始参数、简历正文、工具结果或审批描述，输出固定 40 行与 4000 字符上限，超限时保留最近记录并明确标注截断与省略数量。`context.py` 在模型摘要后确定性追加账本，随检查点与重复压缩累积、只覆盖活动分支，不信任持久化载荷中自称账本的字段，请求预览与历史投影一致；`session.py` 新增 `read_active_items` 提供活动分支权威条目读取。新增 `scripts/check_write_ledger.py`（32 项结构、80 项行为）并登记检查清单与技术参考。验证：`python3 scripts/check_write_ledger.py`、`python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 478 个检查脚本通过，`npm run typecheck` 与 `npm run build` 通过。候选号不代表已发布。

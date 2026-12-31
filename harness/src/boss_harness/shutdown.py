@@ -55,6 +55,7 @@ class TrackedAbort:
             if self._started:
                 return
             self._started = True
+            worker = None
             try:
                 worker = threading.Thread(target=self._run, daemon=True, name=self.name)
                 self.worker = worker
@@ -62,7 +63,7 @@ class TrackedAbort:
             except Exception:
                 # A wrapped start may raise after launching the worker. Keep its
                 # ownership record if it has an ident; _finish is idempotent.
-                if "worker" not in locals() or worker.ident is None:
+                if worker is None or worker.ident is None:
                     self.worker = None
                     failed = True
         if failed:

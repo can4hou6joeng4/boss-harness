@@ -434,6 +434,7 @@ class ApplicationService:
         self._base_bridge_close_claimed = False
         self._base_bridge_close_owner: int | None = None
         self._base_bridge_close_done = threading.Event()
+        self._base_bridge_close_clean = False
         self._shutdown_deadline: float | None = None
         self._thread_admission = _ThreadAdmission()
         self._owner = StateDirectoryOwner(state_dir)
@@ -4456,6 +4457,8 @@ class ApplicationService:
             if request_id:
                 self.server.cancel_request(request_id)
         if method != "approval/requested" or not self._bidirectional:
+            if method == "approval/requested":
+                payload["onlineDecision"] = False
             return self.events.emit(method, payload)
         event = self.events.emit(method, payload, publish=False)
         request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)
@@ -4568,17 +4571,17 @@ class ApplicationService:
             finally:
                 self._turn_admission_condition.notify_all()
 
-    def _close_application_resources_if_idle(self, deadline: float | None = None) -> None:
+    def _close_application_resources_if_idle(self, deadline: float | None = None) -> bool:
         # Startup failure may notify idle while an outer runtime lock is held.
         # Before shutdown there is nothing to close; avoid acquiring the
         # connection lock in that path. closed only transitions to True, and
         # close() checks idle again after freezing admission.
         if not self.runtimes.closed:
-            return
+            return False
         # begin_login takes connections.lock before the runtime lock while
         # creating its bridge. Check this domain before taking runtimes.lock.
         if not self.connections.is_idle():
-            return
+            return False
         with self.runtimes.lock:
             if (not self.runtimes.closed or self._shutdown_preparing
                     or self.runtimes.jobs or not self.runtimes.capacity_notifications_stopped
@@ -4589,7 +4592,7 @@ class ApplicationService:
                     or self._turn_finalizers
                     or self._follow_up_workers or self._follow_up_dispatches or self._receipt_notices
                     or not self.lifecycle_hooks.closed):
-                return
+                return False
             if self._base_bridge_close_claimed:
                 wait_for_close = self._base_bridge_close_owner != threading.get_ident()
             else:
@@ -4597,14 +4600,20 @@ class ApplicationService:
                 self._base_bridge_close_owner = threading.get_ident()
                 wait_for_close = False
         if wait_for_close:
-            self._base_bridge_close_done.wait(None if deadline is None else max(0, deadline - time.monotonic()))
-            return
+            if not self._base_bridge_close_done.wait(
+                    None if deadline is None else max(0, deadline - time.monotonic())):
+                return False
+            return self._base_bridge_close_clean
+        clean = False
         try:
-            self.bridge_lifecycle.close(self.tools)
+            bridge_clean = self.bridge_lifecycle.close(self.tools, deadline=deadline)
             self.sessions.close()
             self._owner.close()
+            clean = bool(bridge_clean)
         finally:
+            self._base_bridge_close_clean = clean
             self._base_bridge_close_done.set()
+        return clean
 
     def _execute_turn(self, job: dict) -> str:
         thread_id, runner = job["threadId"], job["runner"]
@@ -5415,13 +5424,15 @@ class ApplicationService:
                 pass
         self.lifecycle_hooks.close(deadline)
         self.snapshots.close(deadline=deadline)
-        self._close_application_resources_if_idle(deadline)
-        # 干净收尾后清除稳定标记：下次启动据此判断上次进程是否稳定运行过。
+        clean = self._close_application_resources_if_idle(deadline)
+        # 仅在真正完成收尾时清除稳定标记；deadline 预算耗尽 → 走 dirty 分支，
+        # 保留 begin_boot 写入的 lastExit，让下次启动如实判定不稳定退出。
         # best-effort：写失败不影响已完成的关闭，最坏情况是下次启动多判一次不稳定。
-        try:
-            mark_clean_exit(self.state_dir)
-        except (OSError, ValueError):
-            pass
+        if clean:
+            try:
+                mark_clean_exit(self.state_dir)
+            except (OSError, ValueError):
+                pass
 
     def serve_forever(self) -> None:
         try:

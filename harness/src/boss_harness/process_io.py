@@ -14,6 +14,8 @@ class BoundedProcessOutput:
     CHUNK_BYTES = 64 * 1024
     #: 可中断等待管道的轮询间隔：放弃收尾时读取/写入线程可在短窗口内退出。
     POLL_SECONDS = 0.05
+    #: 写入与溢出排空的独立放弃期限：调用方不额外 abort 也能让守护线程退出。
+    TEARDOWN_TIMEOUT_SECONDS = 1.0
 
     def __init__(self, process: subprocess.Popen, stdin: str | None, limit: int) -> None:
         self.stdout = bytearray()
@@ -80,18 +82,39 @@ class BoundedProcessOutput:
         try:
             descriptor = self._descriptor(stream)
             if descriptor is None:
-                while not self.overflow.is_set():
-                    chunk = stream.read1(self.CHUNK_BYTES)
+                reader = getattr(stream, "read1", None)
+                if not callable(reader):
+                    reader = stream.read
+                while not self._stop.is_set() and not self.overflow.is_set():
+                    chunk = reader(self.CHUNK_BYTES)
                     if not chunk:
+                        return
+                    if self._stop.is_set():
+                        self._abandoned = True
                         return
                     if not self._record(chunk, destination):
                         return
+                if self._stop.is_set():
+                    self._abandoned = True
                 return
             os.set_blocking(descriptor, False)
             poller = select.poll()
             poller.register(descriptor, select.POLLIN)
+            drain_deadline: float | None = None
             while not self._stop.is_set():
-                if not poller.poll(int(self.POLL_SECONDS * 1000)):
+                if self.overflow.is_set() and drain_deadline is None:
+                    # 其他流已触发共享上限：继续排空到 EOF 以确认管道收尾，
+                    # 不再保存字节；放弃排空同样有独立期限，到期即退出。
+                    drain_deadline = time.monotonic() + self.TEARDOWN_TIMEOUT_SECONDS
+                timeout = self.POLL_SECONDS
+                if drain_deadline is not None:
+                    remaining = drain_deadline - time.monotonic()
+                    if remaining <= 0:
+                        self._abandoned = True
+                        self._stop.set()
+                        return
+                    timeout = min(timeout, remaining)
+                if not poller.poll(max(1, int(timeout * 1000))):
                     continue
                 try:
                     chunk = os.read(descriptor, self.CHUNK_BYTES)
@@ -104,11 +127,10 @@ class BoundedProcessOutput:
                 if not chunk:
                     return
                 if self.overflow.is_set():
-                    # 其他流已触发共享上限：继续排空到 EOF 以确认管道收尾，
-                    # 不再保存字节；截止时间后由 abort() 中止等待。
                     continue
                 if not self._record(chunk, destination):
                     continue
+            self._abandoned = True
         finally:
             stream.close()
 
@@ -129,8 +151,15 @@ class BoundedProcessOutput:
                 poller = select.poll()
                 poller.register(descriptor, select.POLLOUT)
                 offset = 0
+                write_deadline = time.monotonic() + self.TEARDOWN_TIMEOUT_SECONDS
                 while offset < len(payload) and not self._stop.is_set():
-                    if not poller.poll(int(self.POLL_SECONDS * 1000)):
+                    remaining = write_deadline - time.monotonic()
+                    if remaining <= 0:
+                        self._stop.set()
+                        self._abandoned = True
+                        break
+                    timeout = min(self.POLL_SECONDS, remaining)
+                    if not poller.poll(max(1, int(timeout * 1000))):
                         continue
                     try:
                         written = os.write(descriptor, payload[offset:offset + self.CHUNK_BYTES])
@@ -143,7 +172,11 @@ class BoundedProcessOutput:
                     if written <= 0:
                         raise BrokenPipeError(errno.EPIPE, "stdin pipe closed")
                     offset += written
-                stream.flush()
+                if offset < len(payload):
+                    self._stop.set()
+                    self._abandoned = True
+                else:
+                    stream.flush()
             except BrokenPipeError:
                 # communicate() also accepts a child closing stdin early.
                 pass
@@ -158,16 +191,19 @@ class BoundedProcessOutput:
 
         所有线程共享同一条单调截止时间，避免多个阻塞流把等待预算线性放大。
         后代进程可能继承并持有管道，线程会一直等待 EOF；这里只做有界等待，
-        由调用方决定「仍未停止」或 `settled()` 为假时如何上报，避免把放弃等待
-        当成完成。POSIX 管道可由 `abort()` 在轮询窗口内打断；非 POSIX 阻塞流
-        是否退出仍取决于管道是否关闭。
+        若预算耗尽或线程仍存活，同时置 `_stop` 要求可中断线程退出，避免守护
+        线程跨关闭流程存活。POSIX 管道可在轮询窗口内响应 `abort()`/`_stop`；
+        非 POSIX 阻塞访问的放弃语义仍取决于管道是否关闭。
         """
         if deadline is None:
             deadline = time.monotonic() + max(0.0, timeout)
         for thread in self._threads:
             if thread.ident is not None:
                 thread.join(max(0.0, deadline - time.monotonic()))
-        return not self.alive()
+        stopped = not self.alive()
+        if not stopped or not self.settled():
+            self._stop.set()
+        return stopped
 
     def settled(self) -> bool:
         """线程已全部停止，且没有因为放弃等待管道 EOF 而中断读取。"""
