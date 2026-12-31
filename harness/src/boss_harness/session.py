@@ -34,7 +34,7 @@ from typing import Any, TypeVar
 from boss_harness.item_content import decode_cursor_base64
 from boss_harness.persistence import PersistenceIndex, SCHEMA_VERSION
 from boss_harness.private_files import ensure_private_directory, open_private_file, restrict_private_file
-from boss_harness.tool_results import MAX_PAGE_BYTES, wire_size
+from boss_harness.tool_results import MAX_PAGE_BYTES, disposition_for_state, wire_size
 from boss_harness.queue_view import ACTIVE_QUEUE_STATUSES, queue_record
 from boss_harness.search_unicode import (GRAPHEME_V_EXTRA, extra_combining_class, is_grapheme_extend,
                                           needs_extra, search_normalize)
@@ -2182,6 +2182,9 @@ class SessionStore:
             else:
                 payload.update(executionState="not_executed", errorCode="APPROVAL_EXPIRED",
                                resultSummary="审批已失效；工具未执行。", recoveryAction=None)
+        disposition = disposition_for_state(payload.get("executionState"), write=True)
+        if disposition is not None:
+            payload["disposition"] = disposition
         return approval, payload
 
     @staticmethod
@@ -2353,7 +2356,8 @@ class SessionStore:
                              False if payload["executionState"] in {"not_executed", "not_approved"} else None),
                 "changed": True, "errorCode": payload.get("errorCode"),
                 "resultSummary": payload.get("resultSummary"),
-                "recoveryAction": payload.get("recoveryAction")}
+                "recoveryAction": payload.get("recoveryAction"),
+                "disposition": payload.get("disposition")}
 
     def decide_approval(self, approval_id: str, approved: bool, *, live_owner: bool = False,
                         expire_only: bool = False) -> dict | None:

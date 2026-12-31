@@ -1,3 +1,7 @@
+## 0.2.0-rc.1718 - 2027-01-01
+
+- 修复内核工具完成事件处置语义透传（[Issue #5603](https://github.com/can4hou6joeng4/boss-harness/issues/5603)）：普通完成、恢复审批完成事件与持久化审批结果统一透传由执行事实派生的 canonical `ToolDisposition`，旧内核缺省字段保持兼容回退；不扩展协议枚举、工具权限或模型请求，候选号不代表已发布。
+
 ## 0.2.0-rc.1717 - 2027-01-01
 
 - 修复桌面端工具结果处置语义透传（[Issue #5601](https://github.com/can4hou6joeng4/boss-harness/issues/5601)）：历史条目与实时 `toolCall/completed` 事件只透传协议已有的 `ToolDisposition`，畸形或未知枚举整体丢弃；工具卡、复制文本与搜索摘要优先使用 `delivery_uncertain` / `retry: unsafe` 的「结果未确认」以及 `not_delivered` 的「未送达」，旧执行状态继续作为兼容兜底。同步扩展桌面契约检查与技术参考；不改变审批、权限清单或协议枚举，候选号不代表已发布。

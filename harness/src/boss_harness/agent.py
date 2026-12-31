@@ -770,6 +770,7 @@ class TurnRunner:
                     "resultSummary": payload["resultSummary"],
                     **({"durationMs": duration_ms} if duration_ms is not None else {}),
                     **{key: transport[key] for key in ("result", "resultOmitted", "resultRef") if key in transport},
+                    **({"disposition": disposition} if disposition is not None else {}),
                     "source": source,
                     "approval": approval,
                 },
