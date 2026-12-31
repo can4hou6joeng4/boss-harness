@@ -1,6 +1,11 @@
+## 0.2.0-rc.1696 - 2026-12-31
+
+- 扩展循环守卫为四类停滞检测并支持阻断升级（[Issue #5573](https://github.com/can4hou6joeng4/boss-harness/issues/5573)）：`loop_guard.py` 在原同参重复（3/5 阈值）之外新增连续工具失败（3/5）、无工具空转独白（2/4）与 A/B 工具摘要交替（4/6）；首次阈值追加合成提醒，第二次升级设置 `blocked` / `block_reason` 并返回阻断文案，`mark_resumed()` / `reset()` 清零恢复；`observe(..., failed=)` 只计 `execution_state=="failed"`，参数递增分页与两工具递增参数不触发。`agent.py` 在工具结果后逐调用观察，阻断时落失败助手消息与 `session/error`（`LOOP_GUARD_BLOCKED`）并返回既有 `blocked` 终态，不发起下一模型请求或工具调用、不自动重试、不改审批；阻断状态仅存内存，新回合重新开始。`scripts/check_loop_guard.py` 扩展静态、四类行为与真实 `TurnRunner` 阻断/恢复探针，`docs/TECHNICAL_REFERENCE.md`、`docs/STATUS.md` 同步；未新增协议字段，桌面继续复用既有失败消息与会话错误提示展示。按当前 main 的 #5090 前计数口径实现，后续 #5090 合入后再对齐不可观察参数、溢出恢复重置与归一化。验证：`python3 scripts/check_loop_guard.py`、`scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 473 个检查脚本通过，`npm run typecheck` 与 `npm run build` 通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1695 - 2026-12-31
 
 - 加固压缩摘要骨架与硬事实保留（[Issue #5562](https://github.com/can4hou6joeng4/boss-harness/issues/5562)）：摘要输出固定为「Active work / Constraints / Decisions / Context」四节，空节写 `None`；模型输出经纯函数 `canonicalize_summary` 重排与规范化，全空骨架以 `SummarySkeletonError` 拒绝。丢弃后按行提取 URL、邮箱、路径、标识符与引号内逐字值等确定性硬事实，`recover_hard_facts` 将缺失项按原分节补回，新摘要中同一归一化标签的更新行豁免对应旧行回收；关键节超过行数上限时保留前 `上限-1` 行并写入显式截断标记，总长超过 `SUMMARY_MAX_CHARACTERS`（12,000 字符）或预算上限时以 `SummaryLimitExceeded` 拒绝并映射为 `COMPACTION_TOO_LARGE`，不静默截断或写入检查点；与 `summary_is_degenerate` 互补，来源 digest 重验与协议不变。`context.py` 新增当前检查点摘要读取，`application.py` 在摘要收口时接入，分支摘要不读取上一版。新增 `scripts/check_summary_skeleton.py` 并同步 `scripts/check_manifest.txt`、`docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md`；同步更新 `check_application_compaction.py` 的摘要样例为规范四节骨架。验证：`npm run typecheck`、`npm run build` 与 `python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 473 个检查脚本通过。候选号不代表已发布。
+
 
 ## 0.2.0-rc.1694 - 2026-12-31
 

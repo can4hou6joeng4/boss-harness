@@ -1495,6 +1495,15 @@ class TurnRunner:
                         messages.append(assistant)
                         messages.extend(steering)
                         continue
+                    monologue = loop_guard.observe_monologue(assistant.text())
+                    if loop_guard.blocked:
+                        message = monologue or (
+                            "循环守卫已阻断（空转独白）：本回合已暂停，不会自动继续、重试或执行后续工具；"
+                            "请核对后明确发起新回合。")
+                        self.append_agent(thread_id, message, status="failed")
+                        self.notify(N_SESSION_ERROR, {
+                            "threadId": thread_id, "code": "LOOP_GUARD_BLOCKED", "message": message})
+                        return "blocked"
                     return "completed"
 
                 request_fingerprint = (self.last_preparation[1].get("requestFingerprint")
@@ -1571,12 +1580,30 @@ class TurnRunner:
                     assistant_item_id=assistant_item_id,
                     request_fingerprint=request_fingerprint)
                 messages.append(ToolResultsMessage(results=tuple(result.item for result in results)))
+                loop_notices: list[str] = []
+                loop_block_message: str | None = None
+                for call, settled in zip(calls, results):
+                    reminder = loop_guard.observe(
+                        call.name, call.arguments, self._loop_policies.get(call.name, "count"),
+                        failed=settled.execution_state == "failed")
+                    if loop_guard.blocked:
+                        loop_block_message = reminder or (
+                            "循环守卫已阻断：检测到停滞循环。本回合已暂停，不会自动继续、重试或执行后续工具；"
+                            "请核对后明确发起新回合。")
+                        break
+                    if reminder is not None:
+                        loop_notices.append(reminder)
+                if loop_guard.blocked:
+                    message = loop_block_message or (
+                        "循环守卫已阻断：检测到停滞循环。本回合已暂停，不会自动继续、重试或执行后续工具；"
+                        "请核对后明确发起新回合。")
+                    self.append_agent(thread_id, message, status="failed")
+                    self.notify(N_SESSION_ERROR, {"threadId": thread_id,
+                        "code": "LOOP_GUARD_BLOCKED", "message": message})
+                    return "blocked"
                 if _round + 1 < max_model_requests:
-                    for call in calls:
-                        reminder = loop_guard.observe(
-                            call.name, call.arguments, self._loop_policies.get(call.name, "count"))
-                        if reminder is not None:
-                            messages.append(UserMessage(text=reminder))
+                    for notice in loop_notices:
+                        messages.append(UserMessage(text=notice))
 
             message = (f"已达到模型调用上限（{max_model_requests} 次请求），本回合已暂停。"
                        "已执行的工具结果已保留；请核对后明确发起新回合，不会自动继续或重试。")
