@@ -136,6 +136,7 @@ def main() -> int:
     )
     for fragment in row_contracts:
         behaviors += expect(fragment in message_source, f"消息行契约缺失：{fragment}")
+    behaviors += expect("const MessageRow = React.memo(function MessageRow(" in component and "<MessageRow" in component, "单条消息必须由 React.memo 行组件渲染")
     behaviors += expect('className={"msg-row-agent agent-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in component, "根节点状态拼接契约缺失")
     behaviors += expect('import { ThinkingBlock } from "../components/ThinkingBlock";' in component, "ThinkingBlock 导入缺失")
     behaviors += expect('onToggle={open => rememberBlock(item.id, "thinking", open)}' in component, "ThinkingBlock 展开记忆接线缺失")

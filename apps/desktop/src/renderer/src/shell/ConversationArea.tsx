@@ -41,7 +41,7 @@ import type { QueueActionOutcome, QueueRetryOutcome } from "../data/queueAction"
 import { appendQuote, createComposerDraft, withDraftText, type ComposerDraft, type UpdateComposerDraft, type ComposerSend, type ComposerQueue, type CheckQueueSubmission } from "../data/composerDraft";
 import { isCommandChord } from "../data/shortcuts";
 import { currentScrollBehavior } from "../data/scrollMotion";
-import { useClipboardCopy } from "../data/clipboardCopy";
+import { useClipboardCopy, type CopyFeedback } from "../data/clipboardCopy";
 import { toolOutcomeBadge } from "../data/toolOutcome";
 import { toolQueriedAtLabel } from "../data/toolSource";
 import { findFoldedMatches, findMessageMatches } from "../data/messageSearch";
@@ -50,7 +50,7 @@ import { clampFindCursor, findCursorPosition, findStepTotal, stepFindCursor, typ
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { findCloseFocusPlan } from "../data/findCloseFocus";
 import { mergeLocalMessageState } from "../data/messageMerge";
-import { retryBlockReason, retryRequestForMessage } from "../data/messageRetry";
+import { retryBlockReason, retryRequestForMessage, type RetryBlockReason } from "../data/messageRetry";
 import { turnSkillIdsFor } from "../data/turnSkills";
 import { messageCopyText } from "../data/messageCopy";
 import {
@@ -866,6 +866,45 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     }
   };
 
+  // 消息行回调统一委托到最新实现：稳定引用让未变消息在流式更新时浅比较跳过。
+  const rowActionsLatest = useRef<MessageRowActions | null>(null);
+  rowActionsLatest.current = {
+    requestMessageEdit,
+    rememberBlock,
+    handleApproval,
+    handleQuestionToggle,
+    handleQuestionSubmit,
+    handleRetry,
+    toggleFeedback,
+    openContextEdit: id => onOpenContextEdit?.(id),
+    restartTurn: turnId => sessionBranches?.onOpen(turnId),
+    openRewind: () => onOpenRewind?.(),
+    inspectSkill: id => onInspectSkill?.(id),
+    reviewDiff: () => onReviewDiff?.(),
+    revertDiff: () => onRevertDiff?.(),
+    copy: (text, key) => clipboard.copy(text, key),
+    updateDraft: change => updateDraft(change),
+    setApprovalRemember: (messageId, checked) => approvalSubmission.setRemember(messageId, checked),
+  };
+  const rowActions = useRef<MessageRowActions>({
+    requestMessageEdit: content => rowActionsLatest.current!.requestMessageEdit(content),
+    rememberBlock: (itemId, kind, open) => rowActionsLatest.current!.rememberBlock(itemId, kind, open),
+    handleApproval: (msgId, decision) => rowActionsLatest.current!.handleApproval(msgId, decision),
+    handleQuestionToggle: (msgId, option, allowMultiple) => rowActionsLatest.current!.handleQuestionToggle(msgId, option, allowMultiple),
+    handleQuestionSubmit: msgId => rowActionsLatest.current!.handleQuestionSubmit(msgId),
+    handleRetry: message => rowActionsLatest.current!.handleRetry(message),
+    toggleFeedback: (messageId, choice) => rowActionsLatest.current!.toggleFeedback(messageId, choice),
+    openContextEdit: id => rowActionsLatest.current!.openContextEdit(id),
+    restartTurn: turnId => rowActionsLatest.current!.restartTurn(turnId),
+    openRewind: () => rowActionsLatest.current!.openRewind(),
+    inspectSkill: id => rowActionsLatest.current!.inspectSkill(id),
+    reviewDiff: () => rowActionsLatest.current!.reviewDiff(),
+    revertDiff: () => rowActionsLatest.current!.revertDiff(),
+    copy: (text, key) => rowActionsLatest.current!.copy(text, key),
+    updateDraft: change => rowActionsLatest.current!.updateDraft(change),
+    setApprovalRemember: (messageId, checked) => rowActionsLatest.current!.setApprovalRemember(messageId, checked),
+  }).current;
+
   return (
     <div className="thread-workspace thread-sub-surface thread-canvas-surface">
       {/* 极简顶栏（ThreadHeaderBar） */}
@@ -948,10 +987,194 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       <div className="messages-container thread-status-surface" ref={scrollerRef} onScroll={handleScroll}>
         <div className="messages-inner">
           {leadingSummaries.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
-          {messages.map((item, messageIndex) => <React.Fragment key={item.id}>{(() => {
+          {messages.map((item, messageIndex) => <React.Fragment key={item.id}>
+            <MessageRow
+              item={item}
+              actions={rowActions}
+              findMatch={findOpen && findMatchSet.has(item.id)}
+              currentFindId={currentFindId}
+              focusFlash={focusFlash}
+              turnSkillIds={turnSkillIds}
+              skills={skills}
+              archived={archived}
+              simulateLocal={simulateLocal}
+              contextEditingAllowed={!simulateLocal && !running && Boolean(onOpenContextEdit && threadId)}
+              canBranch={Boolean(sessionBranches)}
+              planEditing={planEditing}
+              planDrafts={planDrafts}
+              setMessages={setMessages}
+              setPlanEditing={setPlanEditing}
+              setPlanDrafts={setPlanDrafts}
+              questionPicks={questionPicks}
+              questionSubmissions={questionSubmissions}
+              feedbackChoice={feedback[item.id]}
+              copyFeedback={clipboard.feedback?.key === item.id ? clipboard.feedback : null}
+              feedbackNoteText={feedbackNote?.messageId === item.id ? feedbackNote.text : undefined}
+              retryTitle={retryTitle}
+              retryBlocked={retryBlocked}
+              approvalPendingMessageId={item.approval ? approvalSubmission.pendingMessageId : null}
+              approvalRemembered={approvalSubmission.remember[item.id] || false}
+              setApprovalRemember={approvalSubmission.setRemember}
+              textareaRef={textareaRef}
+              onLogin={onLogin}
+            />
+            {summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
+          </React.Fragment>)}
+          {!simulateLocal && sessionBranches?.job && <BranchSummaryJobNotice job={sessionBranches.job} cancelInFlight={sessionBranches.cancelInFlight}
+            cancelButtonRef={branchSummaryCancelButton} dismissButtonRef={branchSummaryDismissButton}
+            onCancel={() => {
+              branchSummaryFocus.current = { threadId: threadId ?? "", phase: "cancel" };
+              sessionBranches.onCancelSummary();
+            }}
+            onDismiss={() => {
+              branchSummaryFocus.current = { threadId: threadId ?? "", phase: "dismiss" };
+              sessionBranches.onDismissSummary();
+            }} />}
+          {currentModelRetry && <ModelRetryNotice status={currentModelRetry} onDismiss={onDismissModelRetry && (() => {
+            retryDismissFocus.current = threadId ?? "";
+            onDismissModelRetry();
+          })} />}
+          {running && <AgentRunningIndicator label={currentModelRetry?.phase === "waiting" ? "等待模型重试…" : "正在处理任务…"} />}
+          {focusMiss && <div className="focus-miss-notice" data-focus-miss>
+            {focusOffBranch
+              ? <p role="status">要定位的消息位于被放弃的分支上：跨会话搜索覆盖完整日志，当前分支的会话视图不显示它。可在「会话分支」切回该分支后再定位。</p>
+              : <p role="status">没有找到要定位的消息：它可能位于被放弃的分支上，或历史尚未载入。</p>}
+            <button type="button" data-focus-miss-dismiss onClick={() => {
+              focusMissDismissFocus.current = threadId ?? "";
+              setFocusMiss(false);
+              onFocusMessage?.();
+            }}>知道了</button>
+          </div>}
+          {!messages.length && !running && <ConversationEmptyState loading={loadingHistory} />}
+          <div ref={messagesEndRef} />
+        </div>
+      </div>
+
+      {/* 悬浮回到底部按钮（交互规范） */}
+      {showScrollBottom && (
+        <button
+          className={unseenBelow > 0 ? "scroll-to-bottom-btn scroll-bottom-surface has-unseen" : "scroll-to-bottom-btn scroll-bottom-surface"}
+          type="button"
+          title={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
+          aria-label={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
+          onClick={scrollToBottom}
+        >
+          <IconChevronDown size={14} />
+          {unseenBelow > 0 && (
+            <span className="scroll-to-bottom-count">{unseenBelowLabel}</span>
+          )}
+        </button>
+      )}
+
+      <div className="thread-composer-wrapper">
+        <div className="thread-composer-inner composer-dock-notices-surface">
+          {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
+          {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice">
+            <span role="status">{archivedCopy.text}</span>
+            {onRestoreArchived !== undefined && <button ref={restoreButton} type="button" className="archived-notice-action" disabled={restoreBusy} onClick={() => { void restoreArchived(); }}>{restoreBusy ? "正在恢复…" : "恢复聊天"}</button>}
+            {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => {
+              if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }
+              else { archivedReveal.current = true; onShowArchived(); }
+            }}>{archivedCopy.action.label}</button>}
+          </div>}
+          <span className="visually-hidden" role="status">{restoreAnnouncement}</span>
+          {loginGuide}
+          {approvalSubmission.error && <div className="composer-notice" role="alert">{approvalSubmission.error}</div>}
+          {currentMessageEdit && <div className="message-edit-confirm" role="alert" data-message-edit-confirm>
+            <span>编辑此消息将替换当前未发送的正文；附件与已选技能保留。</span>
+            <button type="button" disabled={messageEditBusy} onClick={() => resolveMessageEdit(true)}>替换</button>
+            <button type="button" onClick={() => resolveMessageEdit(false)}>取消</button>
+            {messageEditBusy && <span>正在读取附件或转交消息，请稍候。</span>}
+          </div>}
+          <div className="thread-composer-input"><Composer ref={textareaRef} threadId={threadId} value={inputText} onChange={setInputText} onSend={onSendMessage} onQueue={simulateLocal ? undefined : onQueueMessage} onCheckQueueSubmission={simulateLocal ? undefined : onCheckQueueSubmission} draft={composerDraft} onDraftChange={updateDraft} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={onRefreshSkills} skillProblems={skillProblems} skillsTruncated={skillSkillsTruncated} skillProblemsTruncated={skillProblemsTruncated} skillCandidatesTruncated={skillCandidatesTruncated} history={recallHistory}
+            readOnly={readOnly} archived={archived} isRunning={running} blocked={taskBlocked} onInterrupt={onInterrupt} stopping={stopping} preview={simulateLocal}
+            currentMode={currentMode} onModeChange={onModeChange} models={models} activeModelProvider={activeModelProvider} activeModelId={activeModelId} configuredModelLabel={configuredModelLabel} modelCallsDisabled={modelCallsDisabled}
+            onSelectModel={onSelectModel} sessionReasoning={sessionReasoning} onOpenSettings={onOpenSettings} onLogin={onLogin} /></div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+
+interface MessageRowActions {
+  requestMessageEdit: (content: string) => void;
+  rememberBlock: (itemId: string, kind: string, open: boolean) => void;
+  handleApproval: (msgId: string, decision: "approve" | "deny") => void | Promise<void>;
+  handleQuestionToggle: (msgId: string, option: string, allowMultiple?: boolean) => void;
+  handleQuestionSubmit: (msgId: string) => Promise<void>;
+  handleRetry: (message: MessageItem) => void;
+  toggleFeedback: (messageId: string, choice: MessageFeedbackChoice) => void;
+  openContextEdit: (itemId: string) => void;
+  restartTurn: (turnId?: string) => void;
+  openRewind: () => void;
+  inspectSkill: (skillId: string) => void;
+  reviewDiff: () => void;
+  revertDiff: () => void;
+  copy: (text: string, id: string) => Promise<unknown> | void;
+  updateDraft: (change: (previous: ComposerDraft) => ComposerDraft) => void;
+  setApprovalRemember: (messageId: string, checked: boolean) => void;
+}
+
+interface MessageRowProps {
+  item: MessageItem;
+  actions: MessageRowActions;
+  findMatch: boolean;
+  currentFindId: string | null | undefined;
+  focusFlash: string | null;
+  turnSkillIds: Record<string, string[]>;
+  skills: SkillDescriptor[];
+  archived: boolean;
+  simulateLocal: boolean;
+  contextEditingAllowed: boolean;
+  canBranch: boolean;
+  planEditing: Record<string, boolean>;
+  planDrafts: Record<string, string>;
+  setMessages: React.Dispatch<React.SetStateAction<MessageItem[]>>;
+  setPlanEditing: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  setPlanDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  questionPicks: Record<string, string[]>;
+  questionSubmissions: Record<string, QuestionSubmissionState>;
+  feedbackChoice: MessageFeedbackChoice | undefined;
+  copyFeedback: CopyFeedback | null;
+  feedbackNoteText: string | undefined;
+  retryTitle: string;
+  retryBlocked: RetryBlockReason | null;
+  approvalPendingMessageId: string | null;
+  approvalRemembered: boolean;
+  setApprovalRemember: (messageId: string, checked: boolean) => void;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  onLogin?: () => void;
+}
+
+/** 单条消息行：只接收当前条目与必要回调/状态，流式更新未变条目浅比较跳过。 */
+const MessageRow = React.memo(function MessageRow({
+  item, actions, findMatch, currentFindId, focusFlash, turnSkillIds, skills, archived, simulateLocal,
+  contextEditingAllowed, canBranch, planEditing, planDrafts, setMessages, setPlanEditing, setPlanDrafts,
+  questionPicks, questionSubmissions, feedbackChoice, copyFeedback, feedbackNoteText, retryTitle, retryBlocked,
+  approvalPendingMessageId, approvalRemembered, setApprovalRemember, textareaRef, onLogin,
+}: MessageRowProps) {
+  const { requestMessageEdit, rememberBlock, handleApproval, handleQuestionToggle, handleQuestionSubmit, handleRetry, toggleFeedback } = actions;
+  const contextEditingEnabled = contextEditingAllowed && Boolean(item.turnId);
+  const onOpenContextEdit = contextEditingEnabled ? actions.openContextEdit : undefined;
+  const canEditContext = (message: MessageItem) => contextEditingEnabled && message.status !== "failed"
+    && (message.role === "user" ? typeof message.content === "string" : Boolean(message.paragraphs?.length));
+  const onOpenRewind = actions.openRewind;
+  const onInspectSkill = actions.inspectSkill;
+  const onReviewDiff = actions.reviewDiff;
+  const onRevertDiff = actions.revertDiff;
+  const sessionBranches = canBranch ? { onOpen: actions.restartTurn } : undefined;
+  const feedback: Record<string, MessageFeedbackChoice | undefined> = { [item.id]: feedbackChoice };
+  const feedbackNote = feedbackNoteText !== undefined ? { messageId: item.id, text: feedbackNoteText } : null;
+  const clipboard = { feedback: copyFeedback, copy: actions.copy };
+  const updateDraft = actions.updateDraft;
+  const approvalSubmission = {
+    pendingMessageId: approvalPendingMessageId,
+    remember: { [item.id]: approvalRemembered },
+    setRemember: setApprovalRemember,
+  };
             const toolBadge = item.toolUse ? toolOutcomeBadge(item.toolUse.executionState, item.toolUse.status, item.toolUse.errorCode) : null;
             const sourceQueriedAt = item.toolUse?.source ? toolQueriedAtLabel(item.toolUse.source.queriedAt) : null;
-            const findMatch = findOpen && findMatchSet.has(item.id);
             const copyText = messageCopyText(item);
             // 并发审批时只有一张能提交；其余卡片禁用并说明原因，而不是可点后静默失效。
             const approvalReason = item.approval
@@ -1141,7 +1364,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                             checked={approvalSubmission.remember[item.id] || false}
                             onChange={e => approvalSubmission.setRemember(item.id, e.target.checked)}
                           />
-                          <span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>
+                          <span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话仅自动批准同工具同参数的重复调用"}</span>
                         </label>
 
                         <div className="approval-actions">
@@ -1202,79 +1425,4 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 />
               </div>
             );
-          })()}{summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}</React.Fragment>)}
-          {!simulateLocal && sessionBranches?.job && <BranchSummaryJobNotice job={sessionBranches.job} cancelInFlight={sessionBranches.cancelInFlight}
-            cancelButtonRef={branchSummaryCancelButton} dismissButtonRef={branchSummaryDismissButton}
-            onCancel={() => {
-              branchSummaryFocus.current = { threadId: threadId ?? "", phase: "cancel" };
-              sessionBranches.onCancelSummary();
-            }}
-            onDismiss={() => {
-              branchSummaryFocus.current = { threadId: threadId ?? "", phase: "dismiss" };
-              sessionBranches.onDismissSummary();
-            }} />}
-          {currentModelRetry && <ModelRetryNotice status={currentModelRetry} onDismiss={onDismissModelRetry && (() => {
-            retryDismissFocus.current = threadId ?? "";
-            onDismissModelRetry();
-          })} />}
-          {running && <AgentRunningIndicator label={currentModelRetry?.phase === "waiting" ? "等待模型重试…" : "正在处理任务…"} />}
-          {focusMiss && <div className="focus-miss-notice" data-focus-miss>
-            {focusOffBranch
-              ? <p role="status">要定位的消息位于被放弃的分支上：跨会话搜索覆盖完整日志，当前分支的会话视图不显示它。可在「会话分支」切回该分支后再定位。</p>
-              : <p role="status">没有找到要定位的消息：它可能位于被放弃的分支上，或历史尚未载入。</p>}
-            <button type="button" data-focus-miss-dismiss onClick={() => {
-              focusMissDismissFocus.current = threadId ?? "";
-              setFocusMiss(false);
-              onFocusMessage?.();
-            }}>知道了</button>
-          </div>}
-          {!messages.length && !running && <ConversationEmptyState loading={loadingHistory} />}
-          <div ref={messagesEndRef} />
-        </div>
-      </div>
-
-      {/* 悬浮回到底部按钮（交互规范） */}
-      {showScrollBottom && (
-        <button
-          className={unseenBelow > 0 ? "scroll-to-bottom-btn scroll-bottom-surface has-unseen" : "scroll-to-bottom-btn scroll-bottom-surface"}
-          type="button"
-          title={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
-          aria-label={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
-          onClick={scrollToBottom}
-        >
-          <IconChevronDown size={14} />
-          {unseenBelow > 0 && (
-            <span className="scroll-to-bottom-count">{unseenBelowLabel}</span>
-          )}
-        </button>
-      )}
-
-      <div className="thread-composer-wrapper">
-        <div className="thread-composer-inner composer-dock-notices-surface">
-          {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
-          {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice">
-            <span role="status">{archivedCopy.text}</span>
-            {onRestoreArchived !== undefined && <button ref={restoreButton} type="button" className="archived-notice-action" disabled={restoreBusy} onClick={() => { void restoreArchived(); }}>{restoreBusy ? "正在恢复…" : "恢复聊天"}</button>}
-            {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => {
-              if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }
-              else { archivedReveal.current = true; onShowArchived(); }
-            }}>{archivedCopy.action.label}</button>}
-          </div>}
-          <span className="visually-hidden" role="status">{restoreAnnouncement}</span>
-          {loginGuide}
-          {approvalSubmission.error && <div className="composer-notice" role="alert">{approvalSubmission.error}</div>}
-          {currentMessageEdit && <div className="message-edit-confirm" role="alert" data-message-edit-confirm>
-            <span>编辑此消息将替换当前未发送的正文；附件与已选技能保留。</span>
-            <button type="button" disabled={messageEditBusy} onClick={() => resolveMessageEdit(true)}>替换</button>
-            <button type="button" onClick={() => resolveMessageEdit(false)}>取消</button>
-            {messageEditBusy && <span>正在读取附件或转交消息，请稍候。</span>}
-          </div>}
-          <div className="thread-composer-input"><Composer ref={textareaRef} threadId={threadId} value={inputText} onChange={setInputText} onSend={onSendMessage} onQueue={simulateLocal ? undefined : onQueueMessage} onCheckQueueSubmission={simulateLocal ? undefined : onCheckQueueSubmission} draft={composerDraft} onDraftChange={updateDraft} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={onRefreshSkills} skillProblems={skillProblems} skillsTruncated={skillSkillsTruncated} skillProblemsTruncated={skillProblemsTruncated} skillCandidatesTruncated={skillCandidatesTruncated} history={recallHistory}
-            readOnly={readOnly} archived={archived} isRunning={running} blocked={taskBlocked} onInterrupt={onInterrupt} stopping={stopping} preview={simulateLocal}
-            currentMode={currentMode} onModeChange={onModeChange} models={models} activeModelProvider={activeModelProvider} activeModelId={activeModelId} configuredModelLabel={configuredModelLabel} modelCallsDisabled={modelCallsDisabled}
-            onSelectModel={onSelectModel} sessionReasoning={sessionReasoning} onOpenSettings={onOpenSettings} onLogin={onLogin} /></div>
-        </div>
-      </div>
-    </div>
-  );
-};
+});

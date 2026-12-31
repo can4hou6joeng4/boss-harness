@@ -120,7 +120,7 @@ UI_ACCESS_FRAGMENTS = (
         '"each-consequential-call": "敏感查看与需审批操作逐次确认",',
     )),
     (CONVERSATION, (
-        '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>',
+        '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话仅自动批准同工具同参数的重复调用"}</span>',
     )),
 )
 UI_ACCESS_STALE = (

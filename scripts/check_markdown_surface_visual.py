@@ -164,6 +164,7 @@ def _check_behaviors(component: str, style: str) -> int:
         ("保留外链协议白名单", "EXTERNAL_SCHEMES" in component),
         ("保留 externalTarget 接线", "externalTarget" in component),
         ("保留代码块复制回执", "code-block-copy-btn" in component and "useClipboardCopy" in component),
+        ("以 React.memo 隔离内容未变重渲染", "const RichMarkdownComponent: React.FC<RichMarkdownProps> = ({ content }) => {" in component and "export const RichMarkdown = React.memo(RichMarkdownComponent);" in component),
         ("保留引文与行内链接类名", "chat-citation-pill" in component and "chat-inline-link" in component),
         ("不新增危险 DOM", all(value not in component for value in ("dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML"))),
         ("不新增外部样式资源", "@import" not in style and "url(" not in style),

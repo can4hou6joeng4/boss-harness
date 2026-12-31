@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { createPortal } from "react-dom";
 import { codePointLength } from "@boss-harness/shared";
 import { harnessErrorText } from "../data/harnessBridge";
 import { MAX_MESSAGE_TEXT_LENGTH } from "../data/composerDraft";
@@ -6,6 +7,7 @@ import { quickAskNotice, type SessionStartOutcome } from "../data/sessionStart";
 import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import { shouldFocusSideChatComposer } from "../data/sideChatSendFocus";
+import { isTopModal, popModal, pushModal } from "../data/modalStack";
 import { IconClose, IconSend, IconChat } from "./Icons";
 import "../styles/sidechat.css";
 
@@ -28,8 +30,6 @@ interface SideMessage {
   text: string;
 }
 
-const UNCONFIRMED_SUBMIT_NOTICE = "上次提问在关闭时结果尚未确认；输入已保留，请先在会话列表核对会话是否已创建，不会自动重试。";
-
 /** 浏览器预览用的示例回复；不调用模型。 */
 const PREVIEW_REPLY = "示例提示：招聘判断应附上履历依据与待确认问题。此窗口未调用模型，内容仅用于预览。";
 
@@ -40,31 +40,66 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState("");
 
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const sendButtonRef = useRef<HTMLButtonElement>(null);
+  const modalId = useRef(Symbol("side-chat-modal"));
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const inputRef = useRef<HTMLInputElement>(null);
   // 等待回执时仍可编辑；即使编辑后改回原文，也不能清掉用户重新接手的草稿。
   const inputVersion = useRef(0);
   // 关闭期间在途提交的结果必须丢弃，否则会写进重新打开后的界面。
   const attempts = useRef(createAttemptToken());
   const submitInFlight = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
+    const surface = surfaceRef.current;
+    if (!surface) return;
     const previous = document.activeElement as HTMLElement | null;
+    // 登记到共享模态栈：背景 inert、Esc 与焦点循环由栈顶浮层统一裁决。
+    pushModal(modalId.current, surface);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isTopModal(modalId.current)) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeRef.current();
+      }
+      if (event.key === "Tab") {
+        const items = [closeButtonRef.current, inputRef.current, sendButtonRef.current && !sendButtonRef.current.disabled ? sendButtonRef.current : null].filter((item): item is NonNullable<typeof item> => item !== null);
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement;
+        if (!first || !last) { event.preventDefault(); surface.focus(); return; }
+        if (event.shiftKey && (active === first || !surface.contains(active))) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && (active === last || !surface.contains(active))) { event.preventDefault(); first.focus(); }
+      }
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!isTopModal(modalId.current)) return;
+      if (event.target instanceof Node && !surface.contains(event.target)) {
+        (inputRef.current ?? closeButtonRef.current ?? surface).focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown, true);
+    document.addEventListener("focusin", handleFocusIn);
     inputRef.current?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
+      document.removeEventListener("focusin", handleFocusIn);
+      popModal(modalId.current);
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
   }, [isOpen]);
 
-  // 每次关闭都作废在途回执并清掉旧提示；若关闭时提交仍未确认，记下一次性的静态提示，
-  // 下次打开时提示用户先核对会话且不会自动重试；输入正文保留，便于继续编辑。
+  // 每次关闭都清掉提交结果；输入正文保留，便于用户重新打开后继续编辑。
   useEffect(() => {
     if (isOpen) return;
-    if (submitInFlight.current) {
-      submitInFlight.current = false;
-      setNotice(UNCONFIRMED_SUBMIT_NOTICE);
-    } else {
-      setNotice("");
-    }
     invalidateAttempts(attempts.current);
     setSubmitting(false);
+    setNotice("");
   }, [isOpen]);
   /** 发送回执：提交期间按钮禁用，结束后把焦点交回输入框。 */
   const sendFocus = useRef<"wait" | "loading" | null>(null);
@@ -102,14 +137,12 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
     const token = startAttempt(attempts.current);
     const submittedInputVersion = inputVersion.current;
     sendFocus.current = "wait";
-    submitInFlight.current = true;
     setSubmitting(true);
     setNotice("");
     try {
       const outcome = await onAsk?.(question);
       // 等待期间弹窗被关闭（或已发起新提交）：这次结果不再属于当前界面。
       if (!attemptCurrent(attempts.current, token)) return;
-      submitInFlight.current = false;
       if (outcome?.status === "started") {
         if (inputVersion.current !== submittedInputVersion) {
           setNotice(`问题已提交到会话「${outcome.session.title}」；新编辑的输入已保留，回复请在该会话查看。`);
@@ -123,11 +156,10 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
       setNotice(quickAskNotice(outcome ?? { status: "failed" }) ?? "未能创建会话；输入已保留，不会自动重试。");
     } catch (cause) {
       if (!attemptCurrent(attempts.current, token)) return;
-      submitInFlight.current = false;
       setNotice(`提问失败：${harnessErrorText(cause)}。输入已保留，不会自动重试。`);
     } finally {
-      // 过期回执不能复位新一轮提交的忙碌态，也不能清掉关闭时记下的未确认标记。
-      if (attemptCurrent(attempts.current, token)) { submitInFlight.current = false; setSubmitting(false); }
+      // 过期回执不能复位新一轮提交的忙碌态。
+      if (attemptCurrent(attempts.current, token)) setSubmitting(false);
     }
   };
 
@@ -137,8 +169,8 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
       ? "本地内核未连接，暂时无法提问。"
       : "提问会新建一个会话并立即发送，当前会话不受影响；回复在新会话中查看。";
 
-  return (
-    <div className="sidechat-floating-window sidechat-surface" role="dialog" aria-label={live ? "快速提问" : "快速提问 · 示例"}
+  return createPortal(
+    <div ref={surfaceRef} className="sidechat-floating-window sidechat-surface" role="dialog" aria-modal="true" aria-label={live ? "快速提问" : "快速提问 · 示例"} tabIndex={-1}
       onKeyDown={event => {
         // 取消输入法候选词的 Esc 不能关闭浮窗，也不能作废正在等待的提交回执。
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -149,7 +181,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
           <IconChat size={14} className="sidechat-header-icon" />
           <span>{live ? "快速提问" : "快速提问 · 示例"}</span>
         </div>
-        <button className="titlebar-btn" onClick={onClose} title={`关闭 (${currentShortcutLabel("⌘;")})`} aria-label="关闭快速提问">
+        <button ref={closeButtonRef} className="titlebar-btn" onClick={onClose} title={`关闭 (${currentShortcutLabel("⌘;")})`} aria-label="关闭快速提问">
           <IconClose size={12} />
         </button>
       </div>
@@ -183,6 +215,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
           }}
         />
         <button
+          ref={sendButtonRef}
           className="send-arrow-btn sidechat-send-button"
           onClick={() => { void handleSend(); }}
           disabled={!canSubmit}
@@ -192,6 +225,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
           <IconSend size={12} />
         </button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

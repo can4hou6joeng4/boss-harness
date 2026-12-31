@@ -770,6 +770,7 @@ class TurnRunner:
                     "toolName": name,
                     "summary": approval["description"],
                     "params": arguments,
+                    "paramsDigest": approval["paramsDigest"],
                     "consequential": True,
                     "deadline": approval["deadline"],
                 },

@@ -103,7 +103,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_slash_command_visual.py`
 
-`scripts/check_slash_command_visual.py` 核对快捷指令菜单的 CPUI scoped surface，保留过滤、listbox/option ARIA、选中滚动、外部关闭与空态播报，覆盖 640px 窄窗、CPUI tokens、reduced-motion 与旧样式清理。共 38 项结构、8 项行为。
+`scripts/check_slash_command_visual.py` 核对快捷指令菜单的 CPUI scoped surface，保留过滤、listbox/option ARIA、选中滚动、外部关闭与空态播报，覆盖 640px 窄窗、CPUI tokens、reduced-motion 与旧样式清理。共 38 项结构、9 项行为。
 
 ### `check_file_detail_visual.py`
 
@@ -2409,7 +2409,7 @@ scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI 
 
 ### `check_markdown_surface_visual.py`
 
-`scripts/check_markdown_surface_visual.py` 核对 RichMarkdown 的 CPUI scoped surface：保留外链协议白名单、`externalTarget`、链接拦截与安全打开、代码块复制回执、流式 Markdown 解析、标题 / 引用 / 列表 / 行内代码与引文药丸；样式限定 `.agent-markdown-surface`，使用 CPUI foreground、surface、muted、border、accent、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域 selector、通配与外部 at-rule、旧变量、硬编码颜色、外部资源、`!important`、危险 runtime 与零时长动效，并保留 `plan-card` 外层布局契约。共 54 项结构、12 项行为。
+`scripts/check_markdown_surface_visual.py` 核对 RichMarkdown 的 CPUI scoped surface：保留外链协议白名单、`externalTarget`、链接拦截与安全打开、代码块复制回执、流式 Markdown 解析、标题 / 引用 / 列表 / 行内代码与引文药丸；样式限定 `.agent-markdown-surface`，使用 CPUI foreground、surface、muted、border、accent、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域 selector、通配与外部 at-rule、旧变量、硬编码颜色、外部资源、`!important`、危险 runtime 与零时长动效，并保留 `plan-card` 外层布局契约。共 54 项结构、13 项行为。
 
 ### `check_plan_card_visual.py`
 
