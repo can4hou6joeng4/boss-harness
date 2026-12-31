@@ -2,9 +2,10 @@
 """核对重新读取工具清单结束后的键盘焦点。
 
 「技能与工具」页的「已连接工具」区域由 `ConnectedToolsSection` 组件渲染。
-读取失败或内核未声明工具时提供「重新读取」按钮；点击后状态进入「正在读取
-工具清单…」，按钮随提示移除，焦点从按钮退回页面根部；读取成功加载出工具时
-按钮不再出现，仍然失败或仍为空时按钮恢复可点击。组件在点击时记录回执，
+读取失败、内核未声明工具或正在读取时提供「重新读取」按钮；点击后状态进入
+「正在读取工具清单…」，按钮保持挂载并禁用、标注 aria-busy，焦点仍停在按钮
+上但不可重复触发；读取成功加载出工具时按钮卸下，焦点转交区域标题；仍然
+失败或仍为空时按钮恢复可点击。组件在点击时记录回执，
 等 `state` 真正进入 `loading`、再回到终态后结算：按钮恢复可用时把焦点交回
 「重新读取」；成功加载出工具时把焦点交给「已连接工具」标题；用户已移到
 别处时不抢占。`toolCatalogFocus.ts` 只表达判定本身；这里静态核对模块与
@@ -49,7 +50,13 @@ COMPONENT_FRAGMENTS = (
     "if (!shouldFocusToolCatalogTarget(heading.current !== null, idle, onTrigger)) return;",
     "heading.current?.focus();",
     "}, [state, tools.length]);",
-    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
+    'const loading = state === "loading";',
+    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty" || loading));',
+    'const triggerRefresh = () => {',
+    "if (loading || toolFocus.current !== null) return;",
+    "disabled={loading}",
+    "aria-busy={loading || undefined}",
+    '{loading ? "正在读取…" : "重新读取"}',
     'toolFocus.current = "wait";',
     "data-tool-catalog-refresh",
     "onRefresh?.();",
@@ -106,6 +113,12 @@ def _check_structure() -> int:
 
     count += _expect_order(
         component,
+        "if (loading || toolFocus.current !== null) return;",
+        'toolFocus.current = "wait";',
+        "刷新按钮必须在防重入判定之后才记录回执",
+    )
+    count += _expect_order(
+        component,
         'toolFocus.current = "wait";',
         "onRefresh?.();",
         "重试时必须先记录回执，再发起读取",
@@ -145,6 +158,14 @@ def _check_reverse() -> None:
     _reject(
         "!button.disabled" not in component,
         "按钮被禁用时不能把焦点交给它",
+    )
+    _reject(
+        component.count("disabled={loading}") != 1,
+        "读取期间刷新按钮必须保持挂载并禁用",
+    )
+    _reject(
+        component.count("if (loading || toolFocus.current !== null) return;") != 1,
+        "刷新按钮必须防止同一周期重复触发",
     )
     _reject(
         "dataset.toolCatalogRefresh" not in component,
@@ -197,8 +218,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog_focus.py")
     if "(#check_tool_catalog_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_tool_catalog_focus.py 链接")
-    if "共 22 项结构、6 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog_focus.py 检查 22 项结构、6 项行为")
+    if "共 37 项结构、6 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog_focus.py 检查 33 项结构、6 项行为")
 
 
 def check_tool_catalog_focus() -> tuple[int, int]:

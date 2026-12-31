@@ -10,13 +10,16 @@ export type ToolCatalogSummary = ToolSummary;
 
 const MAX_TOOL_COUNT = 256;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const UNSAFE_TOOL_TEXT = /[\p{Cc}\p{Cf}]/gu;
+
+function safeToolText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.replace(UNSAFE_TOOL_TEXT, " ").replace(/\s+/g, " ").trim();
+}
 
 function safeDescription(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const cleaned = value
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const cleaned = safeToolText(value);
+  if (cleaned === null) return null;
   const points = Array.from(cleaned);
   // 超长描述标记省略，避免把半句话当成完整规则；按 Unicode 码点截断，不切开代理对。
   return points.length > 600 ? `${points.slice(0, 600).join("")}…` : cleaned;
@@ -30,6 +33,7 @@ export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolS
   const description = safeDescription(raw.description);
   if (description === null) return null;
   if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;
+  if (raw.readOnly && raw.requiresApproval) return null;
   const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");
   if (requireInputSchema && !hasInputSchema) return null;
   if (hasInputSchema && (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema))) return null;

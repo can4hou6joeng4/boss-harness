@@ -110,6 +110,8 @@ UI_ACCESS_FRAGMENTS = (
     )),
     (COCKPIT, (
         'if (tool.name === "boss_hr_resume") return "敏感查看";',
+        'if (tool.requiresApproval) return "需审批操作";\n  return tool.readOnly ? "只读" : "写操作";',
+        'tool.requiresApproval || !tool.readOnly ? "cockpit-badge-warn" : ""',
         "当前没有待审批的调用。敏感查看与需审批操作仍会逐次请求批准。",
         "只读工具无需批准，敏感查看与需审批操作逐次批准。",
         "{toolAccessLabel(tool)}",
@@ -128,7 +130,7 @@ UI_ACCESS_STALE = (
     "写操作逐次批准",
     "每次对外操作逐次批准",
     "对外操作需要逐次确认",
-    'tool.readOnly ? "只读" : "写操作"',
+    'if (tool.readOnly) return "只读";',
 )
 #: 数据目录与自检口径一致：去除首尾空白，空值或仅空白视为未设置。
 DATA_DIR_FRAGMENTS = (

@@ -14,21 +14,33 @@ SCOPE = ".connected-tools-surface"
 
 COMPONENT_FRAGMENTS = (
     'import "../styles/connected-tools.css";',
-    'className="connected-tools-surface" aria-labelledby="connected-tools-heading" data-connected-tools-section',
+    'className="connected-tools-surface" aria-labelledby="connected-tools-heading" aria-busy={loading || undefined} data-connected-tools-section',
     'data-connected-tools-section',
     'data-tool-catalog-refresh',
     'aria-label="重新读取工具清单"',
     'data-tool-catalog-state={state}',
-    'aria-live="polite" aria-atomic="true"',
-    'role="alert"',
+    'const loading = state === "loading";',
+    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty" || loading));',
+    'const triggerRefresh = () => {',
+    'if (loading || toolFocus.current !== null) return;',
+    'toolFocus.current = "wait";',
+    'aria-busy={loading || undefined}',
+    'disabled={loading}',
+    '{loading ? "正在读取…" : "重新读取"}',
+    'role="status" aria-live="polite" aria-atomic="true"',
+    'role="alert" aria-live="assertive" aria-atomic="true"',
+    'const politeText = loading',
+    '? unavailableText',
+    '内核当前没有声明可用工具。',
+    '这只表示读取没有完成，不代表内核没有可用工具；请稍后重试。',
+    'tool.requiresApproval ? "requires-approval" : tool.readOnly ? "is-read-only" : "is-writable"',
+    'tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"',
     'role="list" aria-label="已连接工具"',
     'role="listitem"',
     'className="connected-tools-list"',
     'className="connected-tools-card"',
     'className="connected-tools-name"',
     'className="connected-tools-description"',
-    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
-    'toolFocus.current = "wait";',
 )
 STYLE_FRAGMENTS = (
     SCOPE,
@@ -41,6 +53,8 @@ STYLE_FRAGMENTS = (
     "var(--cpui-motion-fast)",
     ".connected-tools-title:focus-visible",
     ".connected-tools-refresh:focus-visible",
+    ".connected-tools-refresh:disabled",
+    "cursor: wait;",
     "@media (max-width: 699px)",
     "@media (prefers-reduced-motion: reduce)",
     "transition-duration: 0.01ms",
@@ -172,6 +186,7 @@ _ALLOWED_SELECTORS = frozenset((
     ".connected-tools-surface .connected-tools-title:focus-visible",
     ".connected-tools-surface .connected-tools-refresh",
     ".connected-tools-surface .connected-tools-refresh:focus-visible",
+    ".connected-tools-surface .connected-tools-refresh:disabled",
     ".connected-tools-surface .connected-tools-state",
     ".connected-tools-surface .connected-tools-status .connected-tools-state:empty",
     ".connected-tools-surface .connected-tools-state-error",
@@ -217,6 +232,9 @@ DECLARATION_CONTRACT: dict[tuple[str, tuple[str, ...]], tuple[tuple[str, str], .
     (".connected-tools-surface .connected-tools-refresh:focus-visible", ()): (
         ("outline", "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"),
         ("outline-offset", "var(--cpui-focus-ring-offset)"),
+    ),
+    (".connected-tools-surface .connected-tools-refresh:disabled", ()): (
+        ("opacity", "0.45"), ("cursor", "wait"),
     ),
     (".connected-tools-surface .connected-tools-state", ()): (
         ("display", "block"), ("margin", "0 0 var(--cpui-space-1)"),
@@ -563,20 +581,93 @@ def check_structure(component: str, styles: str) -> int:
     return len(COMPONENT_FRAGMENTS) + len(STYLE_FRAGMENTS) + len(DECLARATION_CONTRACT)
 
 
+def _connected_surface_problems(component: str) -> list[str]:
+    problems: list[str] = []
+    if component.count('const loading = state === "loading";') != 1:
+        problems.append("loading 状态必须只派生一次")
+    if component.count(
+        'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty" || loading));'
+    ) != 1:
+        problems.append("loading 期间刷新按钮必须保留且预览不显示刷新")
+    trigger = component.find("const triggerRefresh = () => {")
+    guard = component.find("if (loading || toolFocus.current !== null) return;")
+    wait = component.find('toolFocus.current = "wait";')
+    call = component.find("onRefresh?.();")
+    if trigger < 0 or guard < 0 or wait < 0 or call < 0 or not (trigger < guard < wait < call):
+        problems.append("刷新触发必须先防重入再记录焦点并调用 onRefresh")
+    if component.count('disabled={loading}') != 1:
+        problems.append("刷新按钮必须在 loading 期间禁用")
+    if component.count("aria-busy={loading || undefined}") != 2:
+        problems.append("区域与刷新按钮必须同时标注 aria-busy")
+    if component.count('{loading ? "正在读取…" : "重新读取"}') != 1:
+        problems.append("刷新按钮文案必须反映 loading 状态")
+    if component.count('role="status" aria-live="polite" aria-atomic="true"') != 1:
+        problems.append("工具清单必须保留一个常驻 polite 状态区")
+    if component.count('role="alert" aria-live="assertive" aria-atomic="true"') != 1:
+        problems.append("工具清单必须保留一个常驻 assertive 错误区")
+    if component.count('aria-atomic="true"') != 2:
+        problems.append("状态区与错误区必须各自原子播报")
+    if "connected-tools-state-unavailable" in component:
+        problems.append("unavailable 文案不得留在常驻状态区之外")
+    messages = (
+        "正在读取工具清单…",
+        "内核当前没有声明可用工具。",
+        "浏览器预览未连接工具。启动桌面端后显示实际工具清单。",
+        "连接尚未就绪，暂时无法读取工具清单。",
+        "这只表示读取没有完成，不代表内核没有可用工具",
+    )
+    for message in messages:
+        if component.count(message) != 1:
+            problems.append(f"状态文案必须恰好出现一次：{message}")
+    if component.count("const politeText = loading") != 1 or component.count("? unavailableText") != 1:
+        problems.append("unavailable 与预览文案必须走常驻 polite 状态区")
+    if component.count(
+        'tool.requiresApproval ? "requires-approval" : tool.readOnly ? "is-read-only" : "is-writable"'
+    ) != 1 or component.count(
+        'tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"'
+    ) != 1:
+        problems.append("权限徽标必须先展示审批再展示只读")
+    return problems
+
+
 def check_behavior(component: str, styles: str) -> int:
     passed = 0
     checks = (
         (component.count("data-tool-catalog-refresh") == 1, "刷新标记必须唯一"),
         (component.count("data-connected-tools-section") == 1, "区域标记必须唯一"),
-        (component.count('aria-live="polite"') == 1 and 'aria-live="assertive"' not in component,
-         "工具清单只能存在一个常驻 polite live region"),
-        (component.count('role="alert"') == 1, "工具清单错误只能存在一个 alert 区"),
+        (component.count('aria-live="polite"') == 1 and component.count('role="status"') == 1,
+         "工具清单只能存在一个常驻 polite 状态区"),
+        (component.count('aria-live="assertive"') == 1 and component.count('role="alert"') == 1,
+         "工具清单只能存在一个常驻 assertive 错误区"),
         ('aria-label="重新读取工具清单"' in component, "刷新按钮缺少无障碍名称"),
         (not _runtime_problems(component), "组件不得新增运行时能力"),
+        (not _connected_surface_problems(component), "；".join(_connected_surface_problems(component)) or "工具区状态契约不完整"),
     )
     for condition, message in checks:
         if not condition:
             raise ValueError(message)
+        passed += 1
+
+    surface_mutations = (
+        (component.replace("disabled={loading}", ""), "移除 loading 禁用"),
+        (component.replace("aria-busy={loading || undefined}", "aria-busy={false}"), "移除 aria-busy"),
+        (component.replace("if (loading || toolFocus.current !== null) return;", ""), "移除防重入守卫"),
+        (component.replace(" || loading)", ")"), "loading 期间卸载刷新按钮"),
+        (component.replace(" && !preview", ""), "预览模式暴露刷新按钮"),
+        (component.replace('aria-live="assertive"', 'aria-live="polite"'), "错误区退回 polite"),
+        (component.replace('role="status" ', ""), "移除常驻 status 角色"),
+        (component.replace('? unavailableText', '? ""'), "丢失 unavailable 文案"),
+        (component.replace(
+            'tool.requiresApproval ? "requires-approval" : tool.readOnly ? "is-read-only" : "is-writable"',
+            'tool.readOnly ? "is-read-only" : tool.requiresApproval ? "requires-approval" : "is-writable"',
+        ), "权限徽标退回只读优先"),
+        (component.replace('{loading ? "正在读取…" : "重新读取"}', "重新读取"), "刷新按钮不反映 loading"),
+    )
+    for mutated, label in surface_mutations:
+        if mutated == component:
+            raise ValueError(f"工具区变异未生效：{label}")
+        if not _connected_surface_problems(mutated):
+            raise ValueError(f"工具区变异未被拒绝：{label}")
         passed += 1
 
     cleaned = _without_comments(styles)

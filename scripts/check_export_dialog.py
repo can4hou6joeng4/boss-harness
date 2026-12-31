@@ -143,6 +143,7 @@ for (const statement of dialogTree.statements) {
 }
 const bridgeTree = ts.createSourceFile(bridgeFile, readFileSync(bridgeFile, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 let limitSource = null;
+let unsafeSource = null;
 let sliceSource = null;
 let errorTextSource = null;
 for (const statement of bridgeTree.statements) {
@@ -152,6 +153,10 @@ for (const statement of bridgeTree.statements) {
           && declaration.initializer && ts.isNumericLiteral(declaration.initializer)) {
         limitSource = statement.getText(bridgeTree);
       }
+      if (ts.isIdentifier(declaration.name) && declaration.name.text === "UNSAFE_ERROR_TEXT"
+          && declaration.initializer) {
+        unsafeSource = statement.getText(bridgeTree);
+      }
     }
   }
   if (ts.isFunctionDeclaration(statement)) {
@@ -159,7 +164,7 @@ for (const statement of bridgeTree.statements) {
     if (statement.name?.text === "harnessErrorText") errorTextSource = statement.getText(bridgeTree);
   }
 }
-if (!rpcSource || !limitSource || !sliceSource || !errorTextSource) {
+if (!rpcSource || !limitSource || !unsafeSource || !sliceSource || !errorTextSource) {
   process.stdout.write(JSON.stringify({ error: "无法从导出弹窗或内核错误文案提取所需函数" }));
   process.exit(0);
 }
@@ -170,6 +175,7 @@ try {
     `import { codePointLength, stripIpcErrorWrapper } from ${JSON.stringify(sharedUrl)};`,
     rpcSource,
     limitSource,
+    unsafeSource,
     sliceSource,
     errorTextSource,
     "export { rpcError };",

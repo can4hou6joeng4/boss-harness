@@ -28,7 +28,12 @@ FRAGMENTS = (
     "export type ToolCatalogSummary = ToolSummary;",
     "const MAX_TOOL_COUNT = 256;",
     "const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;",
+    r"const UNSAFE_TOOL_TEXT = /[\p{Cc}\p{Cf}]/gu;",
+    "function safeToolText(value: unknown): string | null {",
+    r'return value.replace(UNSAFE_TOOL_TEXT, " ").replace(/\s+/g, " ").trim();',
     "function safeDescription(value: unknown): string | null {",
+    "const cleaned = safeToolText(value);",
+    "if (cleaned === null) return null;",
     "export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolSummary | null {",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
     'if (typeof raw.name !== "string" || !ID_PATTERN.test(raw.name)) return null;',
@@ -36,6 +41,7 @@ FRAGMENTS = (
     "if (description === null) return null;",
     'return points.length > 600 ? `${points.slice(0, 600).join("")}…` : cleaned;',
     'if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;',
+    "if (raw.readOnly && raw.requiresApproval) return null;",
     'const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");',
     "if (requireInputSchema && !hasInputSchema) return null;",
     'if (hasInputSchema && (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema))) return null;',
@@ -93,6 +99,9 @@ const result = {
     attempt({ ...valid, executionMode: "batch" }),
     attempt({ ...valid, executionMode: undefined }),
     attempt({ ...valid, extra: true }),
+    attempt({ ...valid, name: "bad\u202Ename" }),
+    attempt({ ...valid, readOnly: true, requiresApproval: true }),
+    attempt({ ...valid, description: "a\u202Eb\u200Bc\u2066d\u0000e" }),
   ],
   limits: [
     toolListWithinLimit([]),
@@ -156,6 +165,9 @@ EXPECTED_DESCRIPTORS = (
     None,                                          # 27: executionMode: "batch"
     _base(),                                       # 28: executionMode: undefined
     _base(),                                       # 29: extra: true
+    None,                                          # 30: name with bidi control
+    None,                                          # 31: readOnly && requiresApproval conflict
+    _base(descriptionLength=9),                    # 32: description controls/Cf replaced with spaces
 )
 EXPECTED_LIMITS = (True, True, False, False, False)
 EXPECTED_UNIQUE = (True, True, False, False, True, False)
@@ -222,8 +234,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_tool_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog.py")
-    if "共 28 项结构、40 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 28 项结构、40 项行为")
+    if "共 34 项结构、43 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 34 项结构、43 项行为")
     return 2
 
 

@@ -271,6 +271,9 @@ export function readCockpitResources(value: unknown): RuntimeResourcesReadRespon
 export function readCockpitTools(values: unknown): CockpitTool[] {
   if (!toolListWithinLimit(values)) throw new Error("内核工具清单无法识别");
   const tools = values.flatMap(value => {
+    if (isObject(value) && value.readOnly === true && value.requiresApproval === true) {
+      throw new Error("内核工具清单包含冲突的权限标记");
+    }
     const tool = toolSummaryOf(value);
     return tool ? [tool] : [];
   });

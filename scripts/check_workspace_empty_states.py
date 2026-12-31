@@ -552,18 +552,26 @@ def _connected_tools_component_problems(text: str) -> list[str]:
     text = _strip_ts_comments(text)
     fragments = (
         'import "../styles/connected-tools.css";',
-        'className="connected-tools-surface" aria-labelledby="connected-tools-heading" data-connected-tools-section',
+        'className="connected-tools-surface" aria-labelledby="connected-tools-heading" aria-busy={loading || undefined} data-connected-tools-section',
         'id="connected-tools-heading"',
         'data-connected-tools-section',
         'data-tool-catalog-refresh',
         'data-tool-catalog-state={state}',
-        'aria-live="polite" aria-atomic="true"',
-        'role="alert"',
+        'role="status" aria-live="polite" aria-atomic="true"',
+        'role="alert" aria-live="assertive" aria-atomic="true"',
         'state === "loading"',
         'state === "error"',
         'state === "empty"',
         'state === "unavailable"',
-        'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
+        'const loading = state === "loading";',
+        'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty" || loading));',
+        'const triggerRefresh = () => {',
+        'if (loading || toolFocus.current !== null) return;',
+        'disabled={loading}',
+        'aria-busy={loading || undefined}',
+        '{loading ? "正在读取…" : "重新读取"}',
+        'const politeText = loading',
+        '? unavailableText',
         'toolFocus.current = "wait";',
         'onRefresh?.()',
         'shouldFocusToolCatalogTarget',
@@ -585,23 +593,67 @@ def _connected_tools_component_problems(text: str) -> list[str]:
         return [CONNECTED_TOOLS + " 区域根标记必须唯一"]
     if text.count("data-tool-catalog-refresh") != 1:
         return [CONNECTED_TOOLS + " 刷新标记必须唯一"]
-    if text.count('aria-live="polite"') != 1 or 'aria-live="assertive"' in text:
-        return [CONNECTED_TOOLS + " 工具清单只能保留一个常驻 polite live region，错误态不得叠加 aria-live"]
-    if text.count('role="alert"') != 1:
-        return [CONNECTED_TOOLS + " 工具清单错误必须且只能使用一个 role=alert"]
-    if text.count('role="status"') != 0:
-        return [CONNECTED_TOOLS + " 不得额外叠加 role=status 造成重复播报"]
+    if text.count('role="status" aria-live="polite" aria-atomic="true"') != 1 or text.count('aria-live="polite"') != 1:
+        return [CONNECTED_TOOLS + " 工具清单必须保留一个常驻 polite 状态区"]
+    if text.count('role="alert" aria-live="assertive" aria-atomic="true"') != 1 or text.count('aria-live="assertive"') != 1:
+        return [CONNECTED_TOOLS + " 工具清单必须保留一个常驻 assertive 错误区"]
+    if text.count('aria-atomic="true"') != 2:
+        return [CONNECTED_TOOLS + " 状态区与错误区必须各自原子播报"]
     if any(text.count(fragment) != 1 for fragment in (
         'className="connected-tools-state connected-tools-state-polite"',
         'className="connected-tools-state connected-tools-state-error"',
-        'className="connected-tools-state connected-tools-state-unavailable"',
-    )):
-        return [CONNECTED_TOOLS + " 状态区必须保留常驻 polite、常驻 alert 与不可用提示节点"]
+    )) or "connected-tools-state-unavailable" in text:
+        return [CONNECTED_TOOLS + " 状态区必须只保留常驻 polite 与常驻 alert 两个节点"]
+    if text.count("aria-busy={loading || undefined}") != 2:
+        return [CONNECTED_TOOLS + " 区域与刷新按钮必须同时标注 aria-busy"]
+    if text.count("disabled={loading}") != 1:
+        return [CONNECTED_TOOLS + " 读取期间刷新按钮必须保持挂载并禁用"]
+    if text.count("if (loading || toolFocus.current !== null) return;") != 1:
+        return [CONNECTED_TOOLS + " 刷新按钮必须防止同一周期重复触发"]
+    if text.count(
+        'tool.requiresApproval ? "requires-approval" : tool.readOnly ? "is-read-only" : "is-writable"'
+    ) != 1 or text.count(
+        'tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"'
+    ) != 1:
+        return [CONNECTED_TOOLS + " 权限徽标必须先展示审批再展示只读"]
+    for message in (
+        "正在读取工具清单…",
+        "内核当前没有声明可用工具。",
+        "浏览器预览未连接工具。启动桌面端后显示实际工具清单。",
+        "连接尚未就绪，暂时无法读取工具清单。",
+        "这只表示读取没有完成，不代表内核没有可用工具",
+    ):
+        if text.count(message) != 1:
+            return [CONNECTED_TOOLS + " 状态文案必须恰好出现一次：" + message]
     if "dangerouslySetInnerHTML" in text or "innerHTML" in text or "outerHTML" in text or "insertAdjacentHTML" in text:
         return [CONNECTED_TOOLS + " 不得引入危险 HTML"]
     if "window.boss" in text or "window.require" in text or "ipcRenderer" in text or "fetch(" in text:
         return [CONNECTED_TOOLS + " 不得引入危险 HTML 或额外运行时能力"]
     return []
+
+
+def _connected_tools_contract_behaviors(component: str) -> int:
+    if _connected_tools_component_problems(component):
+        raise ValueError(CONNECTED_TOOLS + " 干净样本未通过组件契约")
+    mutations = (
+        (component.replace(" || loading)", ")"), "loading 期间卸载刷新按钮"),
+        (component.replace("disabled={loading}", ""), "移除 loading 禁用"),
+        (component.replace('aria-live="assertive"', 'aria-live="polite"'), "错误区退回 polite"),
+        (component.replace('role="status" ', ""), "移除常驻 status 角色"),
+        (component.replace("if (loading || toolFocus.current !== null) return;", ""), "移除防重入守卫"),
+        (component.replace(
+            'tool.requiresApproval ? "requires-approval" : tool.readOnly ? "is-read-only" : "is-writable"',
+            'tool.readOnly ? "is-read-only" : tool.requiresApproval ? "requires-approval" : "is-writable"',
+        ), "权限徽标退回只读优先"),
+        (component.replace("</section>", '<span className="connected-tools-state connected-tools-state-unavailable">x</span></section>'),
+         "unavailable 文案留在常驻区之外"),
+    )
+    for mutated, label in mutations:
+        if mutated == component:
+            raise ValueError(f"工具区变异未生效：{label}")
+        if not _connected_tools_component_problems(mutated):
+            raise ValueError(f"工具区变异未被拒绝：{label}")
+    return len(mutations)
 
 
 def _connected_tools_wiring_problems(pages: str) -> list[str]:
@@ -1137,6 +1189,8 @@ def check_workspace_empty_states() -> tuple[int, int]:
     structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
     structure += len(RECENTS_CLEAR_FOCUS_FRAGMENTS) + len(LIBRARY_CLEAR_FOCUS_FRAGMENTS) + len(MODE_MENU_FRAGMENTS) + len(RECENTS_NOTICE_FRAGMENTS) + 4
     behavior = _check_behaviors() + _check_recents_notice_behaviors()
+    if extracted_tools:
+        behavior += _connected_tools_contract_behaviors(connected_tools)
     _check_composer_ax()
     _check_documentation(structure, behavior)
     return structure, behavior
