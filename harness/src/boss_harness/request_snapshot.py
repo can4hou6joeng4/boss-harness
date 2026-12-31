@@ -11,9 +11,11 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import hashlib
 import json
 import os
+import secrets
 import stat
 import threading
 import time
@@ -38,6 +40,18 @@ class RequestSnapshotError(OSError):
     code = "REQUEST_SNAPSHOT_FAILED"
 
 
+class RequestSnapshotScanError(RequestSnapshotError):
+    """扫描结果不存在、已过期或目录内容已变化；必须重新扫描后才能清理。"""
+
+    code = "REQUEST_SNAPSHOT_SCAN_STALE"
+
+
+class RequestSnapshotCleanedError(RequestSnapshotError):
+    """快照已被宿主清理；与正文损坏或不可读区分，旧条目据此报告「已清理」。"""
+
+    code = "REQUEST_SNAPSHOT_CLEANED"
+
+
 # 单份正文快照的磁盘上限；超过即拒绝写入（不静默截断，避免重建出失真请求）。
 MAX_REQUEST_SNAPSHOT_BYTES = 32 * 1024 * 1024
 # 私有目录累计上限；超过后拒绝继续写入，磁盘增长有界。
@@ -48,6 +62,39 @@ MAX_REQUEST_SNAPSHOT_OBJECTS = 4096
 MAX_SNAPSHOT_MESSAGE_ROWS = 256
 # 公开摘要中列举的工具上限；再多的只报总数。
 MAX_SNAPSHOT_TOOL_ROWS = 128
+# 单次扫描最多返回的候选数；超出的只报总数，必须分批处理。
+MAX_SNAPSHOT_SCAN_CANDIDATES = 100
+# 单次清理最多接受的快照标识数。
+MAX_SNAPSHOT_DELETE_IDS = 100
+# 扫描凭据有效期（秒）；过期后必须重新扫描，不能拿旧结果直接清理。
+SNAPSHOT_SCAN_TTL_SECONDS = 3600
+# 内存中保留的扫描凭据上限；超出按创建顺序淘汰，避免长期占用。
+MAX_SNAPSHOT_SCAN_TOKENS = 8
+
+
+def _is_snapshot_id(value: Any) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+            and all(char in "0123456789abcdef" for char in value))
+
+
+def _reference_counts(references: Mapping[str, Sequence[tuple[str, str | None]]] | None,
+                      snapshot_id: str) -> tuple[int, int]:
+    """统计引用该快照的会话数与回合数；只把宿主汇总的条目当真，忽略异常形状。"""
+    if references is None:
+        return 0, 0
+    entries = references.get(snapshot_id) or ()
+    threads: set[str] = set()
+    turns: set[str] = set()
+    for item in entries:
+        try:
+            thread_id, turn_id = item
+        except (TypeError, ValueError):
+            continue
+        if isinstance(thread_id, str) and thread_id:
+            threads.add(thread_id)
+        if isinstance(turn_id, str) and turn_id:
+            turns.add(turn_id)
+    return len(threads), len(turns)
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -181,6 +228,8 @@ class RequestSnapshotStore:
         self.max_store_bytes = max_store_bytes
         self.max_objects = max_objects
         self._lock = threading.Lock()
+        # scanToken -> 扫描时的候选核对信息与签发时间；只驻留内存。
+        self._scans: dict[str, dict[str, Any]] = {}
         ensure_private_directory(self.root)
 
     def _usage(self) -> tuple[int, int]:
@@ -195,6 +244,200 @@ class RequestSnapshotStore:
                     used_bytes += observed.st_size
                     used_objects += 1
         return used_bytes, used_objects
+
+    def _usage_stats(self, used_bytes: int, used_objects: int) -> dict[str, Any]:
+        """只暴露容量读数，不暴露目录路径；剩余值不为负。"""
+        return {
+            "bytes": used_bytes,
+            "objects": used_objects,
+            "maxBytes": self.max_store_bytes,
+            "maxObjects": self.max_objects,
+            "maxObjectBytes": self.max_object_bytes,
+            "remainingBytes": max(0, self.max_store_bytes - used_bytes),
+            "remainingObjects": max(0, self.max_objects - used_objects),
+            "full": used_bytes >= self.max_store_bytes or used_objects >= self.max_objects,
+        }
+
+    def stats(self) -> dict[str, Any]:
+        """读取当前容量读数；只统计常规文件，符号链接与临时文件不计入。"""
+        with self._lock:
+            try:
+                used_bytes, used_objects = self._usage()
+            except OSError as error:
+                raise RequestSnapshotError("请求快照目录不可读，无法读取容量") from error
+        return self._usage_stats(used_bytes, used_objects)
+
+    def _prune_scans(self, now: float) -> None:
+        expired = [token for token, record in self._scans.items()
+                   if now - record["createdAt"] > SNAPSHOT_SCAN_TTL_SECONDS]
+        for token in expired:
+            self._scans.pop(token, None)
+        while len(self._scans) > MAX_SNAPSHOT_SCAN_TOKENS:
+            self._scans.pop(next(iter(self._scans)))
+
+    def scan(self, references: Mapping[str, Sequence[tuple[str, str | None]]] | None = None, *,
+             protected_all: bool = False, now: float | None = None) -> dict[str, Any]:
+        """宿主持有的只读扫描：返回有界候选、容量读数与一次性清理凭据。
+
+        只有宿主扫描过并登记的快照 id 才会出现在候选里；结果不含路径。
+        ``protected_all`` 为真（例如存在无法读取的会话日志）时所有候选都按受保护处理。
+        """
+        if not isinstance(protected_all, bool):
+            raise ValueError("protected_all 必须是布尔值")
+        moment = time.time() if now is None else float(now)
+        with self._lock:
+            try:
+                used_bytes = used_objects = 0
+                rows: list[tuple[str, int, int, float]] = []
+                with os.scandir(self.root) as entries:
+                    for entry in entries:
+                        try:
+                            observed = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if not stat.S_ISREG(observed.st_mode):
+                            continue
+                        # 容量口径与写入上限一致，统计目录内全部常规文件（含非候选名的残留）。
+                        used_bytes += observed.st_size
+                        used_objects += 1
+                        if _is_snapshot_id(entry.name):
+                            rows.append((entry.name, observed.st_size, observed.st_mtime_ns, observed.st_mtime))
+            except OSError as error:
+                raise RequestSnapshotError("请求快照目录不可读，无法扫描") from error
+            rows.sort(key=lambda row: (-max(0.0, moment - row[3]), row[0]))
+            candidates: list[dict[str, Any]] = []
+            scanned: dict[str, dict[str, Any]] = {}
+            for snapshot_id, size, mtime_ns, mtime in rows[:MAX_SNAPSHOT_SCAN_CANDIDATES]:
+                thread_count, turn_count = _reference_counts(references, snapshot_id)
+                protected = protected_all or thread_count > 0 or turn_count > 0
+                candidates.append({
+                    "id": snapshot_id,
+                    "bytes": size,
+                    "ageSeconds": max(0, int(moment - mtime)),
+                    "referencedThreadCount": thread_count,
+                    "referencedTurnCount": turn_count,
+                    "protected": protected,
+                })
+                scanned[snapshot_id] = {
+                    "bytes": size, "mtimeNs": mtime_ns, "protected": protected,
+                    "threadCount": thread_count, "turnCount": turn_count,
+                }
+            token = secrets.token_hex(32)
+            self._scans[token] = {"createdAt": moment, "candidates": scanned}
+            self._prune_scans(moment)
+            return {
+                "scanToken": token,
+                "scannedAt": int(moment),
+                "expiresInSeconds": SNAPSHOT_SCAN_TTL_SECONDS,
+                "usage": self._usage_stats(used_bytes, used_objects),
+                "candidateCount": len(rows),
+                "candidates": candidates,
+                "candidatesTruncated": len(rows) > MAX_SNAPSHOT_SCAN_CANDIDATES,
+                "referenceScanIncomplete": protected_all,
+            }
+
+    def delete(self, scan_token: str, snapshot_ids: Sequence[str], *,
+               confirmed_referenced_ids: Sequence[str] = (),
+               references: Mapping[str, Sequence[tuple[str, str | None]]] | None = None,
+               protected_all: bool = False, now: float | None = None) -> dict[str, Any]:
+        """按扫描凭据与宿主重新核对结果清理指定快照；逐项跳过并返回原因。
+
+        只接受扫描结果里的 id；扫描过期要求重新扫描；受保护条目必须逐项列入
+        ``confirmed_referenced_ids`` 才清理；清理前逐项重新核对文件类型、大小、mtime
+        与宿主引用，任何不一致都跳过并返回原因，不删除。
+        """
+        if not _is_snapshot_id(scan_token):
+            raise ValueError("请求快照扫描凭据无效")
+        if isinstance(snapshot_ids, (str, bytes)) or not isinstance(snapshot_ids, Sequence):
+            raise ValueError("待清理快照标识必须是数组")
+        if not 1 <= len(snapshot_ids) <= MAX_SNAPSHOT_DELETE_IDS:
+            raise ValueError(f"待清理快照标识必须是 1 到 {MAX_SNAPSHOT_DELETE_IDS} 个")
+        ids: list[str] = []
+        for value in snapshot_ids:
+            if not _is_snapshot_id(value):
+                raise ValueError("请求快照标识无效")
+            if value not in ids:
+                ids.append(value)
+        if (isinstance(confirmed_referenced_ids, (str, bytes))
+                or not isinstance(confirmed_referenced_ids, Sequence)):
+            raise ValueError("已确认引用的快照标识必须是数组")
+        if len(confirmed_referenced_ids) > MAX_SNAPSHOT_DELETE_IDS:
+            raise ValueError(f"已确认引用的快照标识不能超过 {MAX_SNAPSHOT_DELETE_IDS} 个")
+        confirmed: set[str] = set()
+        for value in confirmed_referenced_ids:
+            if not _is_snapshot_id(value):
+                raise ValueError("请求快照标识无效")
+            if value not in ids:
+                raise ValueError("已确认引用的快照必须在待清理列表中")
+            confirmed.add(value)
+        if not isinstance(protected_all, bool):
+            raise ValueError("protected_all 必须是布尔值")
+        moment = time.time() if now is None else float(now)
+        with self._lock:
+            record = self._scans.get(scan_token)
+            if record is None or moment - record["createdAt"] > SNAPSHOT_SCAN_TTL_SECONDS:
+                self._scans.pop(scan_token, None)
+                raise RequestSnapshotScanError("请求快照扫描结果已过期或不存在，请重新扫描")
+            deleted: list[str] = []
+            skipped: list[dict[str, str]] = []
+            freed = 0
+            scanned = record["candidates"]
+            for snapshot_id in ids:
+                candidate = scanned.get(snapshot_id)
+                if candidate is None:
+                    skipped.append({"id": snapshot_id, "reason": "not_in_scan"})
+                    continue
+                path = self.root / snapshot_id
+                try:
+                    observed = path.lstat()
+                except FileNotFoundError:
+                    skipped.append({"id": snapshot_id, "reason": "missing"})
+                    continue
+                except OSError:
+                    skipped.append({"id": snapshot_id, "reason": "unreadable"})
+                    continue
+                if not stat.S_ISREG(observed.st_mode):
+                    skipped.append({"id": snapshot_id, "reason": "not_regular_file"})
+                    continue
+                if (observed.st_size != candidate["bytes"]
+                        or observed.st_mtime_ns != candidate["mtimeNs"]):
+                    skipped.append({"id": snapshot_id, "reason": "changed"})
+                    continue
+                thread_count, turn_count = _reference_counts(references, snapshot_id)
+                protected = protected_all or thread_count > 0 or turn_count > 0
+                if protected != candidate["protected"]:
+                    skipped.append({"id": snapshot_id, "reason": "reference_changed"})
+                    continue
+                if protected and snapshot_id not in confirmed:
+                    skipped.append({"id": snapshot_id, "reason": "referenced_unconfirmed"})
+                    continue
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    skipped.append({"id": snapshot_id, "reason": "missing"})
+                    continue
+                except OSError:
+                    skipped.append({"id": snapshot_id, "reason": "unlink_failed"})
+                    continue
+                deleted.append(snapshot_id)
+                freed += observed.st_size
+            if deleted:
+                try:
+                    _fsync_directory(self.root)
+                except OSError:
+                    pass
+                # 目录已变化：本次扫描凭据与其余候选一起作废，需要重新扫描。
+                self._scans.clear()
+            try:
+                used_bytes, used_objects = self._usage()
+            except OSError as error:
+                raise RequestSnapshotError("请求快照目录不可读，无法读取容量") from error
+            return {
+                "deletedIds": deleted,
+                "freedBytes": freed,
+                "skipped": skipped,
+                "usage": self._usage_stats(used_bytes, used_objects),
+            }
 
     def _publish(self, data: bytes) -> str:
         digest = hashlib.sha256(data).hexdigest()
@@ -248,6 +491,8 @@ class RequestSnapshotStore:
         try:
             restrict_private_file(path)
             descriptor = open_private_file(path, os.O_RDONLY)
+        except FileNotFoundError as error:
+            raise RequestSnapshotCleanedError("请求快照已清理，无法核验") from error
         except (OSError, ValueError) as error:
             raise RequestSnapshotError("请求快照不可用，无法核验") from error
         try:

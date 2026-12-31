@@ -166,8 +166,8 @@ def _wiring_problems(dialog: str, component: str) -> list[str]:
     for definition in LOCAL_DEFINITIONS:
         if definition in dialog:
             found.append(f"SettingsDialog 不得保留局部定义 {definition}")
-    if len(re.findall(r"<SettingRow\b", dialog)) != 21:
-        found.append("SettingsDialog 必须保留 21 处 SettingRow 接线")
+    if len(re.findall(r"<SettingRow\b", dialog)) != 22:
+        found.append("SettingsDialog 必须保留 22 处 SettingRow 接线")
     if len(re.findall(r"<SettingsSwitch\b", dialog)) != 4:
         found.append("SettingsDialog 必须保留 4 处 SettingsSwitch 接线")
     if re.search(r"<Switch\b", dialog):

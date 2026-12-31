@@ -35,10 +35,16 @@ import {
 } from "../data/preferencesFile";
 import { compactionDraft, compactionFields, compactionSourceLabel, keepTargetReachesLimit, sameCompactionDraft, type CompactionSettingDraft } from "../data/compactionSettings";
 import { readSessionIndexHealth, sessionIndexHealthLabel, type SessionIndexHealth } from "../data/sessionIndexHealth";
+import {
+  MAX_REQUEST_SNAPSHOT_CANDIDATES, formatStorageBytes, readRequestSnapshotDelete, readRequestSnapshotScan,
+  requestSnapshotDeleteParams, snapshotCandidateLabel, snapshotSkipReasonLabel, snapshotUsageLabel,
+  snapshotUsageStateLabel, type RequestSnapshotDeleteView, type RequestSnapshotScanView,
+} from "../data/requestSnapshotStorage";
+import { harnessRpcErrorCode } from "../data/harnessRpcErrors";
 import { currentCommandPlatform } from "../data/shortcuts";
 import { shortcutKeyLabel } from "../data/shortcutLabels";
 import type { ThemePreference } from "../data/themePreference";
-import { harnessErrorText, harnessStatus, readConfig, setAutoCompactionSettings } from "../data/harnessBridge";
+import { harnessErrorText, harnessStatus, readConfig, readRequestSnapshots, deleteRequestSnapshots, setAutoCompactionSettings } from "../data/harnessBridge";
 import { shouldFocusCompactionSave } from "../data/settingsCompactionSaveFocus";
 import { shouldFocusNotificationTest } from "../data/settingsNotificationTestFocus";
 import "../styles/settings.css";
@@ -190,6 +196,17 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
   const [indexHealth, setIndexHealth] = useState<SessionIndexHealth | null>(null);
   const [indexHealthLoaded, setIndexHealthLoaded] = useState(false);
   const [indexHealthError, setIndexHealthError] = useState("");
+  const [snapshotScan, setSnapshotScan] = useState<RequestSnapshotScanView | null>(null);
+  const [snapshotScanLoaded, setSnapshotScanLoaded] = useState(false);
+  const [snapshotScanError, setSnapshotScanError] = useState("");
+  const [snapshotScanStale, setSnapshotScanStale] = useState(false);
+  const [snapshotReload, setSnapshotReload] = useState(0);
+  const [snapshotSelected, setSnapshotSelected] = useState<string[]>([]);
+  const [snapshotConfirmed, setSnapshotConfirmed] = useState<string[]>([]);
+  const [snapshotDeleting, setSnapshotDeleting] = useState(false);
+  const [snapshotDeleteError, setSnapshotDeleteError] = useState("");
+  const [snapshotDeleteResult, setSnapshotDeleteResult] = useState<RequestSnapshotDeleteView | null>(null);
+  const snapshotGeneration = useRef(0);
   // 内核握手信息（版本与协议）随连接状态刷新；未连接时两项一起回退「未知」。
   const [kernelInfo, setKernelInfo] = useState<{ version: string | null; protocol: string | null }>({ version: null, protocol: null });
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -329,6 +346,89 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
     });
     return () => { cancelled = true; };
   }, [isOpen, section, harnessUp]);
+
+  // 每次进入「数据管理」只做只读扫描并展示容量与候选；扫描凭据过期或目录变化
+  // 必须重新扫描，清理只由用户勾选并点击确认触发，绝不自动执行。
+  useEffect(() => {
+    snapshotGeneration.current += 1;
+    const generation = snapshotGeneration.current;
+    if (!isOpen || section !== "data" || !harnessUp) {
+      setSnapshotScan(null);
+      setSnapshotScanLoaded(false);
+      setSnapshotScanError("");
+      setSnapshotScanStale(false);
+      setSnapshotSelected([]);
+      setSnapshotConfirmed([]);
+      setSnapshotDeleteError("");
+      setSnapshotDeleteResult(null);
+      return;
+    }
+    let cancelled = false;
+    setSnapshotScan(null);
+    setSnapshotScanLoaded(false);
+    setSnapshotScanError("");
+    setSnapshotScanStale(false);
+    setSnapshotSelected([]);
+    setSnapshotConfirmed([]);
+    readRequestSnapshots().then(raw => {
+      if (cancelled || snapshotGeneration.current !== generation) return;
+      const parsed = readRequestSnapshotScan(raw);
+      if (!parsed) {
+        setSnapshotScan(null);
+        setSnapshotScanError("内核返回的请求快照扫描结果无法识别。");
+      } else {
+        setSnapshotScan(parsed);
+      }
+      setSnapshotScanLoaded(true);
+    }).catch(cause => {
+      if (cancelled || snapshotGeneration.current !== generation) return;
+      setSnapshotScan(null);
+      setSnapshotScanLoaded(true);
+      setSnapshotScanError(`读取请求快照容量失败：${harnessErrorText(cause)}。`);
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, section, harnessUp, snapshotReload]);
+
+  const toggleSnapshotSelected = (id: string): void => {
+    setSnapshotSelected(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
+  };
+
+  const toggleSnapshotConfirmed = (id: string): void => {
+    setSnapshotConfirmed(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
+    setSnapshotSelected(current => current.filter(value => value !== id));
+  };
+
+  const confirmSnapshotDelete = (): void => {
+    if (!snapshotScan || snapshotDeleting) return;
+    const params = requestSnapshotDeleteParams(snapshotScan, snapshotSelected, snapshotConfirmed);
+    if (!params) return;
+    const generation = snapshotGeneration.current;
+    setSnapshotDeleting(true);
+    setSnapshotDeleteError("");
+    deleteRequestSnapshots(params).then(raw => {
+      if (snapshotGeneration.current !== generation) return;
+      const parsed = readRequestSnapshotDelete(raw);
+      setSnapshotSelected([]);
+      setSnapshotConfirmed([]);
+      if (!parsed) {
+        setSnapshotDeleteError("内核返回的清理结果无法识别。");
+        return;
+      }
+      setSnapshotDeleteResult(parsed);
+      setSnapshotReload(value => value + 1);
+    }).catch(cause => {
+      if (snapshotGeneration.current !== generation) return;
+      if (harnessRpcErrorCode(cause) === "REQUEST_SNAPSHOT_SCAN_STALE") {
+        setSnapshotScan(null);
+        setSnapshotScanStale(true);
+        setSnapshotScanError("扫描结果已失效，请重新扫描后再清理。");
+      } else {
+        setSnapshotDeleteError(`清理请求快照失败：${harnessErrorText(cause)}。`);
+      }
+    }).finally(() => {
+      setSnapshotDeleting(false);
+    });
+  };
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -777,6 +877,60 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                       <p>会话 id：<code>{indexHealth.ids.slice(0, 5).join("、")}</code>{indexHealth.count > 5 ? `（共 ${formatCount(indexHealth.count)} 个）` : ""}</p>
                     )}
                     <p>退出应用后可运行 <code>boss-harness --repair-state</code>，在备份索引后从原始日志重建；修复不会改写日志内容。</p>
+                  </div></div>
+                )}
+                <SettingRow title="请求快照" description="模型请求正文快照的目录容量与可清理候选；扫描只读，清理只针对你显式勾选并确认的快照">
+                  <span className="settings-static-value">
+                    {!harnessUp ? "未连接" : snapshotScanError ? (snapshotScanStale ? "需重新扫描" : "读取失败") : !snapshotScanLoaded ? "读取中…" : snapshotScan ? `${snapshotUsageLabel(snapshotScan.usage)}（${snapshotUsageStateLabel(snapshotScan.usage)}）` : "未报告"}
+                  </span>
+                </SettingRow>
+                {snapshotScanError && (
+                  <div className="settings-note"><IconFolder size={17} /><div>
+                    <h3>{snapshotScanStale ? "请求快照扫描已失效" : "无法读取请求快照"}</h3>
+                    <p>{snapshotScanError}</p>
+                    <p><button type="button" className="settings-button" disabled={snapshotDeleting} onClick={() => { setSnapshotReload(value => value + 1); }}>重新扫描</button></p>
+                  </div></div>
+                )}
+                {snapshotDeleteError && (
+                  <div className="settings-note"><IconFolder size={17} /><div><h3>清理未完成</h3><p>{snapshotDeleteError}</p></div></div>
+                )}
+                {snapshotDeleteResult && (
+                  <div className="settings-note"><IconFolder size={17} /><div>
+                    <h3>清理结果</h3>
+                    <p>已清理 {formatCount(snapshotDeleteResult.deletedIds.length)} 个快照，释放 {formatStorageBytes(snapshotDeleteResult.freedBytes)}；当前容量 {snapshotUsageLabel(snapshotDeleteResult.usage)}。</p>
+                    {snapshotDeleteResult.skipped.length > 0 && (
+                      <p>跳过 {formatCount(snapshotDeleteResult.skipped.length)} 个：{snapshotDeleteResult.skipped.slice(0, 10).map(item => `${item.id.slice(0, 12)}…（${snapshotSkipReasonLabel(item.reason)}）`).join("、")}{snapshotDeleteResult.skipped.length > 10 ? ` 等共 ${formatCount(snapshotDeleteResult.skipped.length)} 个` : ""}</p>
+                    )}
+                  </div></div>
+                )}
+                {harnessUp && snapshotScan && (
+                  <div className="settings-note"><IconFolder size={17} /><div>
+                    <h3>请求快照容量与清理</h3>
+                    <p>扫描只读，不会自动清理任何文件；清理只针对你勾选并点击确认的快照，受引用快照默认不勾选，须逐项确认。扫描凭据约 {formatCount(Math.max(1, Math.round(snapshotScan.expiresInSeconds / 60)))} 分钟内有效，过期或目录变化后须重新扫描。</p>
+                    {snapshotScan.referenceScanIncomplete && <p>存在无法读取的会话日志，引用扫描不完整；全部候选按受保护处理，须逐项确认。</p>}
+                    {snapshotScan.candidateCount === 0 ? <p>当前没有可清理的快照候选。</p> : (
+                      <>
+                        <p>共 {formatCount(snapshotScan.candidateCount)} 个快照候选{snapshotScan.candidatesTruncated ? `，仅列出 ${formatCount(snapshotScan.candidates.length)} 个（一次最多处理 ${formatCount(MAX_REQUEST_SNAPSHOT_CANDIDATES)} 个）` : ""}。</p>
+                        <div role="group" aria-label="请求快照候选">
+                          {snapshotScan.candidates.map(candidate => (
+                            <div key={candidate.id}>
+                              {candidate.protected && (
+                                <label>
+                                  <input type="checkbox" checked={snapshotConfirmed.includes(candidate.id)} onChange={() => toggleSnapshotConfirmed(candidate.id)} />
+                                  <span>确认清理受引用快照</span>
+                                </label>
+                              )}
+                              <label>
+                                <input type="checkbox" disabled={candidate.protected && !snapshotConfirmed.includes(candidate.id)} checked={snapshotSelected.includes(candidate.id)} onChange={() => toggleSnapshotSelected(candidate.id)} />
+                                <span><code>{candidate.id.slice(0, 12)}…</code> {snapshotCandidateLabel(candidate)}</span>
+                              </label>
+                            </div>
+                          ))}
+                        </div>
+                        <p><button type="button" className="settings-button" disabled={snapshotDeleting || snapshotSelected.length === 0} onClick={confirmSnapshotDelete}>{snapshotDeleting ? "正在清理…" : `清理所选快照（${formatCount(snapshotSelected.length)}）`}</button></p>
+                      </>
+                    )}
+                    <p><button type="button" className="settings-button" disabled={snapshotDeleting} onClick={() => { setSnapshotReload(value => value + 1); }}>重新扫描</button></p>
                   </div></div>
                 )}
                 <div className="settings-note"><IconFolder size={17} /><div><h3>导出与导入范围</h3><p>仅包含 <code>boss-harness.ui.*</code> 界面偏好，不包含聊天内容、候选人资料或模型凭据。</p><p>导入只接受本应用导出的版本与白名单键，非法值整体拒绝、未知键忽略，文件上限 64 KiB；导入前不会改动现有偏好。</p><p>会话与真实业务数据由 Harness 管理。</p></div></div>

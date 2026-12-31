@@ -56,7 +56,7 @@ from boss_harness.session import (BRANCH_SUMMARY_ENTRY_TYPE, CheckpointCommitted
                                   ToolRevisionPersistenceError, continuation_entries_digest,
                                   MAX_TOOL_BATCH_CALLS)
 from boss_harness.snapshot_store import MAX_SNAPSHOT_BYTES, SnapshotStore, read_projection_entries
-from boss_harness.request_snapshot import RequestSnapshotStore
+from boss_harness.request_snapshot import RequestSnapshotError, RequestSnapshotScanError, RequestSnapshotStore
 from boss_harness.tool_results import MAX_PAGE_BYTES, project_item, read_result_chunk, wire_size
 from boss_harness.tool_bundle import ToolBundle
 from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_CHARACTERS,
@@ -690,6 +690,8 @@ class ApplicationService:
             "turn/steer": self.on_turn_steer, "turn/read": self.on_turn_read,
             "task/read": self.on_task_read,
             "runtime/resources/read": self.on_runtime_resources_read,
+            "storage/requestSnapshots/read": self.on_request_snapshots_read,
+            "storage/requestSnapshots/delete": self.on_request_snapshots_delete,
             "approval/list": self.on_approval_list, "approval/respond": self.on_approval_respond,
             "event/list": self.on_event_list,
             "queue/add": self.on_queue_add, "queue/list": self.on_queue_list,
@@ -1108,6 +1110,12 @@ class ApplicationService:
                         if usage else
                         {"code": "RESPONSE_TOO_LARGE", "recoveryMethod": "thread/resume", "snapshot": True})
             raise RpcError(-32010, hint, recovery)
+
+    @staticmethod
+    def _check_storage_response_budget(result: dict, *, recovery_method: str, hint: str) -> None:
+        """复用会话响应预算：存储类响应超限时同样以 -32010 拒绝并指明重试入口。"""
+        if wire_size(result) > MAX_PAGE_BYTES:
+            raise RpcError(-32010, hint, {"code": "RESPONSE_TOO_LARGE", "recoveryMethod": recovery_method})
 
     def on_thread_read(self, params: dict | None) -> dict:
         params = params or {}
@@ -5152,6 +5160,70 @@ class ApplicationService:
                 "waiterCount": len(self._capacity_waiters), "waiters": waiters,
                 "waitersTruncated": len(self._capacity_waiters) > MAX_RUNTIME_RESOURCE_WAITERS,
             }
+
+    def _request_snapshot_references(self) -> tuple[dict[str, list[tuple[str, str | None]]], bool]:
+        """从全部会话（含归档）收集请求快照引用；无法读取的日志使引用扫描按不完整处理。"""
+        references: dict[str, list[tuple[str, str | None]]] = {}
+        incomplete = bool(self.sessions.unreadable_thread_ids())
+        for thread in self.sessions.list_threads(include_archived=True):
+            thread_id = thread.get("id")
+            if not isinstance(thread_id, str):
+                continue
+            try:
+                entries = self.sessions.read_entries(thread_id)
+            except (OSError, ValueError):
+                incomplete = True
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get("type") != "model_request_snapshot":
+                    continue
+                payload = entry.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                snapshot_id = payload.get("snapshotId")
+                if not isinstance(snapshot_id, str) or not snapshot_id:
+                    continue
+                turn_id = payload.get("turnId")
+                references.setdefault(snapshot_id, []).append(
+                    (thread_id, turn_id if isinstance(turn_id, str) else None))
+        return references, incomplete
+
+    def on_request_snapshots_read(self, params: dict | None) -> dict:
+        if params not in (None, {}):
+            raise ValueError("storage/requestSnapshots/read 不接受参数")
+        references, incomplete = self._request_snapshot_references()
+        try:
+            result = self.request_snapshots.scan(references, protected_all=incomplete)
+        except RequestSnapshotError as error:
+            raise RpcError(-32004, str(error), {"code": error.code}) from None
+        self._check_storage_response_budget(
+            result, recovery_method="storage/requestSnapshots/read",
+            hint="请求快照扫描结果超过读取预算，请稍后重新扫描")
+        return result
+
+    def on_request_snapshots_delete(self, params: dict | None) -> dict:
+        if not isinstance(params, dict):
+            raise ValueError("请求快照清理参数必须是对象")
+        if set(params) - {"scanToken", "ids", "confirmedReferencedIds"}:
+            raise ValueError("请求快照清理包含未知参数")
+        scan_token = _text(params, "scanToken", maximum=64)
+        snapshot_ids = params.get("ids")
+        confirmed = params.get("confirmedReferencedIds", [])
+        references, incomplete = self._request_snapshot_references()
+        try:
+            result = self.request_snapshots.delete(
+                scan_token, snapshot_ids, confirmed_referenced_ids=confirmed,
+                references=references, protected_all=incomplete)
+        except RequestSnapshotScanError as error:
+            raise RpcError(-32004, str(error), {
+                "code": error.code, "recoveryMethod": "storage/requestSnapshots/read",
+            }) from None
+        except RequestSnapshotError as error:
+            raise RpcError(-32004, str(error), {"code": error.code}) from None
+        self._check_storage_response_budget(
+            result, recovery_method="storage/requestSnapshots/delete",
+            hint="请求快照清理结果超过读取预算，请减小清理数量后重试")
+        return result
 
     def _dispatch_follow_up(self, thread_id: str) -> str:
         with self.runtimes.lock:

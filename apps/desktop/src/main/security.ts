@@ -88,7 +88,7 @@ const RENDERER_METHODS = new Set([
   "event/list", "model/list", "config/read", "config/autoCompaction/set", "skills/list", "skills/read", "skills/create", "skills/write", "skills/delete", "tool/list",
   "context/read", "context/compact/plan", "context/compact/start", "context/compact/abort", "context/compact/read", "context/edit/read", "context/edit", "context/instructions/read", "context/instructions/write", "approval/list", "approval/respond",
   "connection/read", "connection/check",
-  "runtime/resources/read", "recovery/list",
+  "runtime/resources/read", "recovery/list", "storage/requestSnapshots/read", "storage/requestSnapshots/delete",
 ]);
 // "thread/export" is deliberately absent: only the main process requests it (session-export:save),
 // so exported text goes straight from the kernel to the user-chosen file and never reaches the renderer.
@@ -102,6 +102,15 @@ const THREAD_METHODS = new Set([
   "thread/reasoning/read", "thread/reasoning/set", "thread/turns/list", "thread/items/list", "thread/item/result/read", "thread/item/content/read", "turn/start", "turn/interrupt", "turn/steer", "turn/read", "turn/continuation/read", "turn/continue",
   "task/read", "queue/list", "queue/get", "queue/add", "queue/update", "queue/steer", "queue/remove", "context/read", "context/compact/plan", "context/compact/start", "context/edit/read", "context/edit",
 ]);
+
+const SNAPSHOT_ID_PATTERN = /^[0-9a-f]{64}$/;
+const MAX_SNAPSHOT_DELETE_IDS = 100;
+
+/** 请求快照清理的标识列表：只接受宿主扫描形状的 64 位小写十六进制 id。 */
+function safeSnapshotIds(value: unknown, minimum: number): value is string[] {
+  return Array.isArray(value) && value.length >= minimum && value.length <= MAX_SNAPSHOT_DELETE_IDS &&
+    value.every(item => typeof item === "string" && SNAPSHOT_ID_PATTERN.test(item));
+}
 
 /** 已存在技能的目录名：允许旧名称，但必须是单层安全路径。 */
 function safeSkillId(value: unknown): value is string {
@@ -238,6 +247,19 @@ export function validateHarnessRequest(payload: unknown): { method: string; para
   }
   if (payload.method === "recovery/list" && params && Reflect.ownKeys(params).length > 0) {
     throw new Error("recovery list does not accept params");
+  }
+  if (payload.method === "storage/requestSnapshots/read" && params && Reflect.ownKeys(params).length > 0) {
+    throw new Error("request snapshot read does not accept params");
+  }
+  if (payload.method === "storage/requestSnapshots/delete") {
+    const allowed = new Set(["scanToken", "ids", "confirmedReferencedIds"]);
+    if (!record(params) || Object.keys(params).some(key => !allowed.has(key)) ||
+      typeof params.scanToken !== "string" || !SNAPSHOT_ID_PATTERN.test(params.scanToken) ||
+      !safeSnapshotIds(params.ids, 1) ||
+      (params.confirmedReferencedIds !== undefined && !safeSnapshotIds(params.confirmedReferencedIds, 0))) {
+      throw new Error("invalid request snapshot delete");
+    }
+    return { method: payload.method, params };
   }
   if (payload.method === "connection/check" && (typeof params?.target !== "string" || !["local", "model", "platform"].includes(params.target))) {
     throw new Error("invalid connection target");
