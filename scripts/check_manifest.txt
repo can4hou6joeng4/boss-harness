@@ -133,6 +133,7 @@ Verify skill catalog  scripts/check_skill_catalog.py
 Verify skill write  scripts/check_skill_write.py
 Verify skill descriptor  scripts/check_skill_descriptor.py
 Verify tool result boundaries  scripts/check_tool_results.py
+Verify tool result envelope  scripts/check_tool_result_envelope.py
 Verify tool revision recovery  scripts/check_tool_revision.py
 Verify tool envelope boundaries  scripts/check_toolkit.py
 Verify item content boundaries  scripts/check_item_content.py

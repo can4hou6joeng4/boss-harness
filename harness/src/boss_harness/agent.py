@@ -59,6 +59,7 @@ from boss_harness.session import (MAX_TOOL_BATCH_CALLS, Entry, SessionStore, Too
 from boss_harness.toolkit import ToolResult, snapshot_result
 from boss_harness.tool_results import (
     disposition_for_state, model_result_content, model_result_for_item, project_error, project_item,
+    untrusted_tool_result_content,
 )
 from boss_harness.turn_limits import DEFAULT_MAX_MODEL_REQUESTS, model_request_limit
 
@@ -572,6 +573,16 @@ class TurnRunner:
             self.notify("approval/decided", {"threadId": thread_id, "itemId": entry.id,
                                               "approval": dict(approval), "executionState": phase})
 
+    def _model_visible_tool_result(self, thread_id: str, entry: Entry, name: str,
+                                   result: ToolResult, *, execution_state: str | None = None,
+                                   disposition: dict[str, str] | None = None) -> str:
+        """Persist raw modelResult but return the untrusted-envelope form to the model."""
+        source = tool_source(thread_id, entry, name)
+        raw = model_result(result, source=source, item_id=entry.id,
+                           max_bytes=self._tool_result_limit(name),
+                           execution_state=execution_state, disposition=disposition)
+        return untrusted_tool_result_content(raw, source=source, tool=name)
+
     def finish_tool_call(
         self,
         thread_id: str,
@@ -786,9 +797,9 @@ class TurnRunner:
                 return _SettledToolCall(
                     ToolResultItem(
                         tool_call_id=call_id or entry.id,
-                        content=model_result(denied, source=tool_source(thread_id, entry, name),
-                                             item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                             execution_state=execution_state, disposition=disposition),
+                        content=self._model_visible_tool_result(
+                            thread_id, entry, name, denied,
+                            execution_state=execution_state, disposition=disposition),
                         is_error=True,
                     ),
                     execution_state,
@@ -1016,9 +1027,9 @@ class TurnRunner:
             })
             return _SettledToolCall(
                 ToolResultItem(tool_call_id=call_id or entry.id,
-                    content=model_result(result, source=tool_source(thread_id, entry, name),
-                                         item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                         execution_state=final_state, disposition=disposition),
+                    content=self._model_visible_tool_result(
+                        thread_id, entry, name, result,
+                        execution_state=final_state, disposition=disposition),
                     is_error=not result.ok),
                 final_state,
             )
@@ -1040,9 +1051,9 @@ class TurnRunner:
                     self.persistence_fence(thread_id)
                 return _SettledToolCall(
                     ToolResultItem(tool_call_id=call_id or entry.id,
-                        content=model_result(uncertain, source=tool_source(thread_id, entry, name),
-                                             item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                             execution_state=uncertain_state, disposition=uncertain_disposition),
+                        content=self._model_visible_tool_result(
+                            thread_id, entry, name, uncertain,
+                            execution_state=uncertain_state, disposition=uncertain_disposition),
                         is_error=True),
                     uncertain_state,
                 )
@@ -1056,18 +1067,18 @@ class TurnRunner:
                     self.persistence_fence(thread_id)
             return _SettledToolCall(
                 ToolResultItem(tool_call_id=call_id or entry.id,
-                    content=model_result(uncertain, source=tool_source(thread_id, entry, name),
-                                         item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                         execution_state=uncertain_state, disposition=uncertain_disposition),
+                    content=self._model_visible_tool_result(
+                        thread_id, entry, name, uncertain,
+                        execution_state=uncertain_state, disposition=uncertain_disposition),
                     is_error=True),
                 uncertain_state,
             )
         return _SettledToolCall(
             ToolResultItem(
                 tool_call_id=call_id or entry.id,
-                content=model_result(result, source=tool_source(thread_id, entry, name),
-                                     item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                     execution_state=final_state, disposition=disposition),
+                content=self._model_visible_tool_result(
+                    thread_id, entry, name, result,
+                    execution_state=final_state, disposition=disposition),
                 is_error=not result.ok,
             ),
             final_state,

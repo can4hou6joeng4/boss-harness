@@ -444,3 +444,73 @@ def read_result_text_chunk(thread_id: str, item_id: str, text: str, *, sha256: s
     end = min(offset + limit, len(text))
     return {"text": wire_text(text[offset:end]), "offset": offset, "resultRef": reference,
             "nextCursor": _cursor(reference, end) if end < len(text) else None}
+
+
+TOOL_RESULT_ENVELOPE_KIND = "tool-result"
+TOOL_RESULT_PROVENANCE_LIMITS = (("tool", 200), ("ref", 256), ("queriedAt", 64))
+
+
+def _bounded_provenance_text(value: Any, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = wire_text(value[:limit])
+    return text if text else None
+
+
+def tool_result_provenance(source: Any = None, *, tool: Any = None) -> dict[str, str]:
+    """Project durable provenance to the fixed, bounded envelope attribute set."""
+    provenance: dict[str, str] = {}
+    if isinstance(source, dict):
+        for key, limit in TOOL_RESULT_PROVENANCE_LIMITS:
+            if key == "tool" and "tool" in provenance:
+                continue
+            text = _bounded_provenance_text(source.get(key), limit)
+            if text is not None:
+                provenance[key] = text
+    if "tool" not in provenance:
+        text = _bounded_provenance_text(tool, 200)
+        if text is not None:
+            provenance["tool"] = text
+    return provenance
+
+
+def _envelope_attribute(value: str) -> str:
+    encoded = json.dumps(value, ensure_ascii=False)
+    return (encoded.replace("<", "\\u003c").replace(">", "\\u003e")
+            .replace("&", "\\u0026"))
+
+
+def _tool_result_boundary(provenance: dict[str, str], body: bytes) -> str:
+    metadata = json.dumps(
+        {"kind": TOOL_RESULT_ENVELOPE_KIND, **provenance, "bytes": len(body)},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(metadata + b"\0" + body).hexdigest()
+
+
+def untrusted_tool_result_content(content: str, *, source: Any = None, tool: Any = None) -> str:
+    """Wrap raw model-visible tool result JSON as untrusted external data.
+
+    The body stays byte-for-byte text; only bounded provenance attributes and the
+    deterministic boundary are added around it. The boundary is derived from the
+    exact projected metadata and UTF-8 body so tool/platform text cannot forge a
+    matching closing tag.
+    """
+    if not isinstance(content, str):
+        raise ValueError("tool-result 的 content 必须是字符串")
+    content = wire_text(content)
+    body = content.encode("utf-8")
+    provenance = tool_result_provenance(source, tool=tool)
+    boundary = _tool_result_boundary(provenance, body)
+    attributes = "".join(f" {key}={_envelope_attribute(value)}" for key, value in provenance.items())
+    opening = f'<tool-result{attributes} bytes="{len(body)}" boundary="{boundary}">'
+    closing = f'</tool-result boundary="{boundary}">'
+    return f"{opening}\n{content}\n{closing}"
+
+
+def untrusted_tool_result_for_item(item: dict, write_tools: frozenset[str] = LEGACY_WRITE_TOOLS) -> str:
+    """Return the model-visible tool result for a persisted item inside its envelope."""
+    content = model_result_for_item(item, write_tools=write_tools)
+    source = item.get("source") if isinstance(item, dict) else None
+    tool = item.get("toolName") if isinstance(item, dict) else None
+    return untrusted_tool_result_content(content, source=source, tool=tool)
