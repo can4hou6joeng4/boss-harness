@@ -1016,6 +1016,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               approvalRemembered={approvalSubmission.remember[item.id] || false}
               setApprovalRemember={approvalSubmission.setRemember}
               textareaRef={textareaRef}
+              onLogin={onLogin}
             />
             {summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
           </React.Fragment>)}
@@ -1143,6 +1144,7 @@ interface MessageRowProps {
   approvalRemembered: boolean;
   setApprovalRemember: (messageId: string, checked: boolean) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  onLogin?: () => void;
 }
 
 /** 单条消息行：只接收当前条目与必要回调/状态，流式更新未变条目浅比较跳过。 */
@@ -1150,7 +1152,7 @@ const MessageRow = React.memo(function MessageRow({
   item, actions, findMatch, currentFindId, focusFlash, turnSkillIds, skills, archived, simulateLocal,
   contextEditingAllowed, canBranch, planEditing, planDrafts, setMessages, setPlanEditing, setPlanDrafts,
   questionPicks, questionSubmissions, feedbackChoice, copyFeedback, feedbackNoteText, retryTitle, retryBlocked,
-  approvalPendingMessageId, approvalRemembered, setApprovalRemember, textareaRef,
+  approvalPendingMessageId, approvalRemembered, setApprovalRemember, textareaRef, onLogin,
 }: MessageRowProps) {
   const { requestMessageEdit, rememberBlock, handleApproval, handleQuestionToggle, handleQuestionSubmit, handleRetry, toggleFeedback } = actions;
   const contextEditingEnabled = contextEditingAllowed && Boolean(item.turnId);

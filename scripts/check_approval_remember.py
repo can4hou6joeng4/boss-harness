@@ -96,7 +96,7 @@ APP_FRAGMENTS = (
 
 CONVERSATION_FRAGMENTS = (
     "const remember = !approval.consequential && (approvalSubmission.remember[msgId] || false);",
-    "disabled={Boolean(item.approval.consequential)}",
+    "disabled={Boolean(item.approval.consequential) || item.approval.onlineDecision === false}",
     '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话仅自动批准同工具同参数的重复调用"}</span>',
 )
 

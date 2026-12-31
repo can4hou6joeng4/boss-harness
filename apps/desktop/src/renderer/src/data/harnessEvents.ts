@@ -29,6 +29,8 @@ export interface HarnessEvent {
     approvalId?: string; summary?: string; params?: Record<string, unknown>;
     /** 审批参数的稳定摘要；自动批准必须同时匹配工具名与摘要。 */
     paramsDigest?: string;
+    /** 非双向通道不允许在线裁决。 */
+    onlineDecision?: boolean;
     consequential?: boolean; approval?: ApprovalState;
     /** approval/requested 的等待截止时间；缺失或非法时审批卡不显示倒计时。 */
     deadline?: number;
@@ -181,6 +183,7 @@ export function autoApprovalTarget(
 ): { approvalId: string; toolName: string } | null {
   if (event.method !== "approval/requested" || !remembered) return null;
   const params = event.params ?? {};
+  if (params.onlineDecision === false) return null;
   if (approvalConsequential(params.consequential)) return null;
   const approvalId = typeof params.approvalId === "string" && params.approvalId ? params.approvalId : undefined;
   const toolName = typeof params.toolName === "string" && params.toolName ? params.toolName : undefined;
