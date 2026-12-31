@@ -103,10 +103,16 @@ FAILURE_FRAGMENTS = (
     ": raw;",
     "return { ...(code ? { code } : {}), ...(message ? { message } : {}) };",
     'if (details?.reason === "clean-exit") return "官方登录页已关闭，请重新打开官方页面";',
+    "const LOGIN_FAILURE_REASONS: Record<string, string> = {",
+    "export function loginFailureReason(error: unknown): string {",
+    'if (!code) return LOGIN_FAILURE_DISCONNECTED;',
+    'return LOGIN_FAILURE_REASONS[code] ?? LOGIN_FAILURE_UNKNOWN;',
+    'const LOGIN_FAILURE_DISCONNECTED = "未能连接本机内核或请求超时，请确认本机连接后重试";',
+    'const LOGIN_FAILURE_UNKNOWN = "登录失败，请检查本机连接与内核状态后重试";',
 )
 
 LOGIN_FAILURE_DRIVER = r"""
-import { loginFailureDetail, loginViewGoneSummary } from "./loginFailure.ts";
+import { loginFailureDetail, loginFailureReason, loginViewGoneSummary } from "./loginFailure.ts";
 
 const E = "😀";
 const wrapped = body => `Error invoking remote method 'boss:request': Error: ${body}`;
@@ -177,6 +183,16 @@ const shapes = [
   [emoji201.isWellFormed(), emoji201.length, [...emoji201].length, emoji201.endsWith("…")],
   [message({ message: "a".repeat(201) }).endsWith("…")],
 ];
+const reasons = [
+  loginFailureReason(undefined),
+  loginFailureReason(new Error("host disconnected")),
+  loginFailureReason({ data: { code: "CHECK_BUSY" }, message: "raw upstream busy" }),
+  loginFailureReason({ data: { code: "CLI_UNAVAILABLE" }, message: "raw cli missing" }),
+  loginFailureReason({ data: { code: "LOGIN_CREDENTIAL_EXTRACTION_FAILED" }, message: "raw cookie" }),
+  loginFailureReason({ data: { code: "CONNECTION_FAILED" }, message: "raw refused" }),
+  loginFailureReason({ data: { code: "LOGIN_SAVE_FAILED" }, message: "raw save" }),
+  loginFailureReason({ data: { code: "UNRECOGNIZED_CODE" }, message: "raw unknown" }),
+];
 const gone = [
   loginViewGoneSummary({ reason: "clean-exit", exitCode: 0 }),
   loginViewGoneSummary({ reason: "crashed", exitCode: 139 }),
@@ -185,7 +201,7 @@ const gone = [
   loginViewGoneSummary({ reason: "weird", exitCode: -1 }),
   loginViewGoneSummary(null),
 ];
-process.stdout.write(JSON.stringify({ rejections, codes, plain, wrappers, shapes, gone }));
+process.stdout.write(JSON.stringify({ rejections, codes, plain, wrappers, shapes, reasons, gone }));
 """
 
 EMOJI = "😀"
@@ -274,6 +290,16 @@ def _failure_expected() -> dict[str, object]:
         "shapes": [
             [True, 400, 200, False],
             [False],
+        ],
+        "reasons": [
+            "未能连接本机内核或请求超时，请确认本机连接后重试",
+            "未能连接本机内核或请求超时，请确认本机连接后重试",
+            "内核正在执行平台检查，请稍后重试",
+            "上游 CLI 不可用，请检查本机环境后重试",
+            "未能从官方页面读取登录凭据，请重新打开官方页面",
+            "内核连接失败，请确认本机连接后重试",
+            "保存登录态失败，请检查本机连接与内核状态后重试",
+            "登录失败，请检查本机连接与内核状态后重试",
         ],
         "gone": [
             CLEAN_GONE,
@@ -458,6 +484,9 @@ def check_login_security() -> int:
     if block.count("FAILURE_MESSAGE_LIMIT") != 2 or failure.count("FAILURE_MESSAGE_LIMIT") != 3:
         raise ValueError(f"{FAILURE} 的 200 码点上限必须只定义一次并用于判断与截取")
     checked += 4
+    if failure.count("LOGIN_FAILURE_DISCONNECTED") != 2 or failure.count("LOGIN_FAILURE_UNKNOWN") != 2:
+        raise ValueError(f"{FAILURE} 的未知原因与断连兜底必须只定义并各使用一次")
+    checked += 1
     checked += _check_failure_behavior()
     return checked
 

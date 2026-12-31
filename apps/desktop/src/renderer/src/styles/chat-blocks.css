@@ -141,6 +141,23 @@
   user-select: text;
 }
 
+.tool-block-surface .tool-login-action {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-full);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color var(--cpui-motion-fast);
+}
+
+.tool-block-surface .tool-login-action:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+}
+
 .tool-block-surface .tool-result-inline {
   border-color: var(--cpui-border);
 }
@@ -163,7 +180,8 @@
   .tool-block-surface,
   .tool-block-surface .tool-summary,
   .tool-block-surface .tool-summary:hover,
-  .tool-block-surface .tool-summary:focus-visible {
+  .tool-block-surface .tool-summary:focus-visible,
+  .tool-block-surface .tool-login-action {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
     transition-duration: 0.01ms;

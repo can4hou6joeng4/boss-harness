@@ -11,6 +11,8 @@ COMPONENT = "apps/desktop/src/renderer/src/App.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/app-toast.css"
 LEGACY = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
+LOGIN_PAUSE = "apps/desktop/src/renderer/src/data/loginPause.ts"
+APP_SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 SCOPE = ".app-toast-surface"
 ALLOWED_MEDIA = {
     "@media (max-width: 640px)",
@@ -212,12 +214,16 @@ def check_component(component: str, legacy: str, docs: str) -> int:
         "const owner = errorOwner.current ?? activeRef.current?.id ?? null;" in component and "sessionErrors.current.delete(owner);" in component and 'showError("");' in component,
         ".app-toast" not in legacy,
         "check_app_toast_visual.py" in docs,
+        '{errorLoginRequired && loginEntryRef.current && <button onClick={() => { loginEntryRef.current?.(); }}>重新登录</button>}' in fragment,
+        "reportSessionError(notice.threadId, message, isLoginPauseCode(params.code));" in component,
     )
     messages = (
         "缺少 Toast 样式导入", "缺少 Toast 根节点或 alert 角色", "错误文本节点漂移",
         "重连条件漂移", "关闭按钮无障碍名漂移", "重连状态处理漂移",
         "重连失败回退文案漂移", "关闭未清理错误所有者", "旧 Toast 样式未移除",
         "技术文档缺少 guard 说明",
+        "Toast 缺少登录类暂停码的重新登录按钮",
+        "会话错误未按登录类暂停码标记重新登录",
     )
     total = sum(expect(condition, message) for condition, message in zip(checks, messages))
     expect(fragment != "", "无法定位 Toast 片段")
@@ -226,7 +232,14 @@ def check_component(component: str, legacy: str, docs: str) -> int:
     expect(fragment.count("window.boss") == 1, "Toast 片段重复读取 window.boss")
     expect(fragment.count("reconnectHarness()") == 1, "Toast 片段重复调用重连")
     expect(fragment.count("showError(") == 2, "Toast 片段改变错误清理调用")
-    return total + 4
+    login_pause = read(LOGIN_PAUSE)
+    total += expect("const LOGIN_PAUSE_CODE = /^(?:AUTH|LOGIN|TOKEN)_/;" in login_pause, "登录暂停码前缀定义漂移")
+    total += expect("return typeof code === \"string\" && LOGIN_PAUSE_CODE.test(code);" in login_pause, "登录暂停码判定漂移")
+    total += expect(login_pause.count("LOGIN_PAUSE_CODE.test(code)") == 1, "登录暂停码判定重复")
+    shell = read(APP_SHELL)
+    total += expect("loginEntryRef?: { current: (() => void) | null };" in shell, "AppShell 缺少登录入口引用")
+    total += expect("if (props.loginEntryRef) props.loginEntryRef.current = window.boss ? () => { void loginEntry(); } : null;" in shell, "AppShell 未暴露登录入口")
+    return total + 9
 
 
 def main() -> int:

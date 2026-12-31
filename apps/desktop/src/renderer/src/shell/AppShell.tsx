@@ -60,6 +60,8 @@ import type { QueueActionOutcome, QueueRetryOutcome } from "../data/queueAction"
 import "../styles/login-sidebar.css";
 
 export interface AppShellProps {
+  /** 外层错误提示需要触发登录流程时写入的回调；由 AppShell 持有登录入口。 */
+  loginEntryRef?: { current: (() => void) | null };
   isDark: boolean; theme: ThemePreference; /** 主题偏好写入本机存储失败；设置页据此不再宣称已保存。 */ themeSaveFailed?: boolean; onToggleTheme: () => void; onThemeChange: (next: ThemePreference) => void; isSidebarOpen: boolean; onToggleSidebar: () => void;
   folders: ProjectFolder[]; activeSession: SessionItem | null; isHomeView: boolean; messages: MessageItem[];
   /** turnId → 该回合实际注入的技能 id；旧内核不返回时为空。 */
@@ -765,6 +767,9 @@ export function AppShell(props: AppShellProps) {
       if (direct) void login.open(target.id); else login.show(target.id);
     } finally { loginEntryFlight.current = false; }
   };
+  useEffect(() => {
+    if (props.loginEntryRef) props.loginEntryRef.current = window.boss ? () => { void loginEntry(); } : null;
+  });
   const go = (delta: number) => {
     // 跳过已删除会话留下的失效路由，落到最近一个仍可打开的位置。
     const next = nextReachableIndex(historyRef.current, cursorRef.current, delta, routeReachable);

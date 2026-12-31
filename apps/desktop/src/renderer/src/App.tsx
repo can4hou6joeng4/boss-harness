@@ -39,7 +39,8 @@ import { approvalConsequential, turnIdOf } from "./data/itemFields";
 import { unconfirmedFailure } from "./data/confirmationFailure";
 import { sendFailureNotice, sendFailureRecheckNotice } from "./data/sendFailure";
 import { stopFailureNotice, stopFailureRecheckNotice, stopMissingNotice, stopMissingRecheckNotice } from "./data/stopFailure";
-import { sessionErrorNoticeOf } from "./data/sessionErrorNotice";
+import { providerFailureSummary, sessionErrorNoticeOf } from "./data/sessionErrorNotice";
+import { isLoginPauseCode } from "./data/loginPause";
 import { sessionStartNotice, type SessionStartOutcome } from "./data/sessionStart";
 import { connectionNotice, connectionViewOf, mergeConnectionView, type ConnectionView } from "./data/connectionNotice";
 import "./styles/app-toast.css";
@@ -218,23 +219,30 @@ export function App(): JSX.Element {
   const lastSessionRestore = useRef<"pending" | "done">(window.boss ? "pending" : "done");
   const firstSessionRecord = useRef(true);
   // 失败原因按会话保存：切到失败的会话时恢复提示；重新发起回合或用户关闭提示后清除。
-  const sessionErrors = useRef(new Map<string, string>());
+  const sessionErrors = useRef(new Map<string, { message: string; loginRequired: boolean }>());
+  const [errorLoginRequired, setErrorLoginRequired] = useState(false);
+  /** 工作台登录入口：由 AppShell 在每次渲染后写入，供全局错误条的重新登录按钮复用。 */
+  const loginEntryRef = useRef<(() => void) | null>(null);
   // 提示条可能显示后台会话的失败：记住当前提示属于哪个会话，关闭或来源变化时才能清理对应记录。
   const errorOwner = useRef<string | null>(null);
   const showError = useCallback((message: string, ownerId?: string | null) => {
     errorOwner.current = message ? (ownerId ?? activeRef.current?.id ?? null) : null;
     setError(message);
+    setErrorLoginRequired(false);
   }, []);
   // 异步失败归属发起时的会话；后台提示标明来源，切回时恢复原文。
-  const reportSessionError = useCallback((threadId: string, message: string) => {
-    sessionErrors.current.set(threadId, message);
+  const reportSessionError = useCallback((threadId: string, message: string, loginRequired = false) => {
+    sessionErrors.current.set(threadId, { message, loginRequired });
     const title = activeRef.current?.id !== threadId
       ? foldersRef.current.flatMap(folder => folder.sessions).find(session => session.id === threadId)?.title
       : undefined;
     showError(title ? `会话「${title}」：${message}` : message, threadId);
+    if (loginRequired) setErrorLoginRequired(true);
   }, [showError]);
   const continuationReadGeneration = useRef(0);
   const continuationSubmitting = useRef<string | null>(null);
+  const continuationSubmitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const continuationSubmitToken = useRef<object | null>(null);
   const lastEsc = useRef(0);
   const [isCockpitOpen, setIsCockpitOpen] = useState(false), [isSideChatOpen, setIsSideChatOpen] = useState(false);
   const [rewindTarget, setRewindTarget] = useState<RewindTarget | null>(null), [isDiffModalOpen, setIsDiffModalOpen] = useState(false);
@@ -343,21 +351,21 @@ export function App(): JSX.Element {
       return previous.map(folder => folder.id === session.projectId ? { ...folder, sessions: [session, ...folder.sessions.filter(item => item.id !== session.id)] } : folder);
     });
   }, []);
-  const readContinuationCheck = useCallback(async (session: SessionItem, explicitRejection?: string) => {
+  const readContinuationCheck = useCallback(async (session: SessionItem, explicitRejection?: string, uncertain = false) => {
     const sourceTurnId = session.lastTurnStatus === "interrupted" ? session.turnId : undefined;
     const generation = ++continuationReadGeneration.current;
     if (!window.boss || !continuationSupported || !sourceTurnId || session.projectId !== HARNESS_PROJECT_ID || session.archived === true) {
       setContinuationCheck(null);
       return;
     }
-    setContinuationCheck({ threadId: session.id, sourceTurnId, loading: true });
+    setContinuationCheck({ threadId: session.id, sourceTurnId, loading: true, ...(uncertain ? { uncertain: true } : {}) });
     try {
       const raw = await readTurnContinuation({ threadId: session.id, sourceTurnId });
       if (generation !== continuationReadGeneration.current || activeRef.current?.id !== session.id) return;
       // 回执字段直接进入会话区渲染：身份与展示字段在写入状态前整体校验。
       const response = continuationReadOf(raw, { threadId: session.id, sourceTurnId });
       setContinuationCheck({ threadId: session.id, sourceTurnId, loading: false, response,
-        error: response.eligible ? explicitRejection : undefined });
+        error: response.eligible ? explicitRejection : undefined, ...(uncertain ? { uncertain: true } : {}) });
     } catch (error) {
       if (generation !== continuationReadGeneration.current || activeRef.current?.id !== session.id) return;
       const rpc = error && typeof error === "object" ? error as { rpcError?: unknown; message?: unknown; data?: unknown } : null;
@@ -445,6 +453,7 @@ export function App(): JSX.Element {
         const startedTurnId = turnIdOf(params.turnId);
         if (startedTurnId) turnIds.current.set(id, startedTurnId);
         if (activeRef.current?.id === id) setContinuationCheck(null);
+        if (continuationSubmitTimer.current) { clearTimeout(continuationSubmitTimer.current); continuationSubmitTimer.current = null; }
         // 新回合开始说明旧失败不再适用：删除该会话的记录；提示条正显示它时一并清除，其他会话的提示不受影响。
         if (sessionErrors.current.delete(id) && errorOwner.current === id) showError("");
         markRunning(id, true); return;
@@ -494,7 +503,10 @@ export function App(): JSX.Element {
       if (event.method === "session/error") {
         // 正文直接进入提示条：非字符串会被 React 当成非法子节点，让整屏落入错误边界。
         const notice = sessionErrorNoticeOf(params);
-        if (notice) reportSessionError(notice.threadId, notice.message);
+        if (notice) {
+          const message = notice.errorInfo ? `${notice.message}；${providerFailureSummary(notice.errorInfo)}` : notice.message;
+          reportSessionError(notice.threadId, message, isLoginPauseCode(params.code));
+        }
         return;
       }
       if (event.method === "thread/updated") {
@@ -643,7 +655,13 @@ export function App(): JSX.Element {
         const previous = connectionRef.current;
         const view = mergeConnectionView(previous, connectionViewOf(event.params));
         connectionRef.current = view;
-        if (event.params?.state === "ready") { showError(""); void refresh(); }
+        if (event.params?.state === "ready") {
+          // 重连成功也保留上一次断开/启动失败的原因，直到用户关闭或下一次错误替换；
+          // 之前已就绪或本来无连接状态时不额外弹提示。
+          const leftover = previous && !previous.running ? connectionNotice(previous) : "";
+          showError(leftover);
+          void refresh();
+        }
         else {
           setHarnessUp(false); setContinuationSupported(false); setCapabilities(undefined);
           // 提示跟随连接状态更新：重试是否用尽、自检结论到达都要反映；
@@ -671,13 +689,17 @@ export function App(): JSX.Element {
     for (const timer of timers.current.values()) clearTimeout(timer);
     for (const timer of retryTimers.current.values()) clearTimeout(timer);
     for (const timer of interruptReleaseTimers.current.values()) clearTimeout(timer);
+    if (continuationSubmitTimer.current) clearTimeout(continuationSubmitTimer.current);
   }, []);
   const handleSelectSession = useCallback((session: SessionItem) => {
     const requestVersion = ++selectionVersion.current;
     activeRef.current = session; setActiveSession(session); setIsHomeView(false); showError("");
     // 失败原因属于会话：切到真正失败的会话时恢复提示，用户点进来就是为了看原因。
     const previousFailure = sessionErrors.current.get(session.id);
-    if (previousFailure) showError(previousFailure);
+    if (previousFailure) {
+      showError(previousFailure.message);
+      if (previousFailure.loginRequired) setErrorLoginRequired(true);
+    }
     if (legacyRouteMismatch(session, defaultModel)) showError(LEGACY_ROUTE_HINT);
     const provider = session.provider ?? defaultModel?.provider ?? activeModelProvider;
     const model = session.model ?? (provider === defaultModel?.provider ? defaultModel.model : undefined)
@@ -1009,12 +1031,36 @@ export function App(): JSX.Element {
         activeRef.current?.id !== check.threadId) return;
     const key = `${check.threadId}:${check.sourceTurnId}`;
     if (continuationSubmitting.current === key) return;
+    const token = {};
     continuationSubmitting.current = key;
+    continuationSubmitToken.current = token;
     setContinuationCheck(previous => previous && previous.threadId === check.threadId && previous.sourceTurnId === check.sourceTurnId
       ? { ...previous, submitting: true, error: undefined } : previous);
     const continuationId = crypto.randomUUID();
+    let timedOut = false;
+    if (continuationSubmitTimer.current) clearTimeout(continuationSubmitTimer.current);
+    const timer = setTimeout(() => {
+      if (continuationSubmitTimer.current !== timer) return;
+      continuationSubmitTimer.current = null;
+      if (continuationSubmitToken.current !== token) return;
+      timedOut = true;
+      continuationSubmitToken.current = null;
+      continuationSubmitting.current = null;
+      const notice = "续接请求等待超时，回执尚未确认；已重新读取预检状态，本次不会自动重发。";
+      const session = activeRef.current;
+      if (session?.id === check.threadId) void readContinuationCheck(session, notice, true);
+      else setContinuationCheck(previous => matchesContinuation(previous, check)
+        ? { ...previous, submitting: false, uncertain: true, error: notice } : previous);
+    }, 10000);
+    continuationSubmitTimer.current = timer;
+    const clearTimer = () => {
+      if (continuationSubmitTimer.current !== timer) return;
+      clearTimeout(timer);
+      continuationSubmitTimer.current = null;
+    };
     try {
       const response = await continueTurn({ threadId: check.threadId, sourceTurnId: check.sourceTurnId, continuationId });
+      clearTimer();
       const continuedTurnId = turnIdOf(response.turnId);
       if (response.continuedFromTurnId !== check.sourceTurnId || response.continuationId !== continuationId || !continuedTurnId) {
         throw new Error("续接回执与请求不一致");
@@ -1025,6 +1071,9 @@ export function App(): JSX.Element {
       markRunning(check.threadId, true);
       void replicaRef.current?.resume(check.threadId);
     } catch (error) {
+      clearTimer();
+      // 超时兜底已复位界面并刷新预检；迟到的失败不覆盖新的预检状态。
+      if (timedOut) return;
       const rpc = error && typeof error === "object" ? error as { rpcError?: unknown; message?: unknown; data?: unknown } : null;
       const rpcData = rpc?.data && typeof rpc.data === "object" ? rpc.data as Record<string, unknown> : null;
       if (rpc?.rpcError === true && typeof rpc.message === "string") {
@@ -1041,7 +1090,10 @@ export function App(): JSX.Element {
             error: `续接请求的回执尚未确认：${harnessErrorText(error)}。请先刷新状态；本次不会自动重发。` } : previous);
       void replicaRef.current?.resume(check.threadId);
     } finally {
-      if (continuationSubmitting.current === key) continuationSubmitting.current = null;
+      if (continuationSubmitToken.current === token) {
+        continuationSubmitToken.current = null;
+        continuationSubmitting.current = null;
+      }
     }
   }, [continuationCheck, continuationSupported, harnessUp, markRunning, readContinuationCheck]);
   const handleQueueMessage = useCallback(async (text: string, intent: QueueIntent, clientUserMessageId: string, skillIds: string[] = []): Promise<boolean> => {
@@ -1064,9 +1116,17 @@ export function App(): JSX.Element {
     // 后续回合与直接发送共享同一个待应用覆盖；转向消息不支持该覆盖。
     const policy = autoCompaction.take(session.id);
     const item = await queueFollowUp({ threadId: session.id, input: text, clientUserMessageId, skillIds,
-      ...(policy ? { autoCompaction: policy } : {}) }).catch(cause => {
+      ...(policy ? { autoCompaction: policy } : {}) }).catch(async cause => {
       // 明确拒绝说明消息没有入队：恢复本次消耗的覆盖后继续抛出，调用方行为不变。
       if (isHarnessRpcRejection(cause)) autoCompaction.restore(session.id, policy);
+      else if (activeRef.current?.id === session.id) {
+        // 非拒绝异常的回执未确认：按读取守卫重读一次队列收敛面板，再交出原错误；不自动重发。
+        const read = queueReads.current.issue(session.id);
+        try {
+          const page = await listQueue(session.id);
+          if (activeRef.current?.id === session.id) read.commit(() => applyQueuePage(page, session.id));
+        } catch { /* 重读失败不掩盖原提交错误，面板保留上一次内容 */ }
+      }
       throw cause;
     });
     if (activeRef.current?.id === session.id) {
@@ -1074,7 +1134,7 @@ export function App(): JSX.Element {
       applyQueuePage(patchQueuePage(queueCache.current.get(session.id), item), session.id);
     }
     return true;
-  }, [harnessUp, autoCompaction.restore, autoCompaction.take]);
+  }, [applyQueuePage, harnessUp, autoCompaction.restore, autoCompaction.take]);
   const handleCheckQueueSubmission = useCallback(async (clientUserMessageId: string): Promise<QueueSubmissionCheck> => {
     const session = activeRef.current;
     if (!session || session.projectId !== HARNESS_PROJECT_ID || !harnessUp) return { status: "unavailable" };
@@ -1389,7 +1449,7 @@ export function App(): JSX.Element {
     if (isBranchesOpen && branchTarget && !branchDialogVisible) { setIsBranchesOpen(false); setBranchTarget(null); }
   }, [isBranchesOpen, branchTarget, branchDialogVisible]);
   return <>
-    <AppShell isDark={isDark} theme={theme} themeSaveFailed={themeSaveFailed} onToggleTheme={() => setTheme(isDark ? "light" : "dark")} onThemeChange={setTheme} isSidebarOpen={isSidebarOpen} onToggleSidebar={() => setIsSidebarOpen(previous => !previous)}
+    <AppShell loginEntryRef={loginEntryRef} isDark={isDark} theme={theme} themeSaveFailed={themeSaveFailed} onToggleTheme={() => setTheme(isDark ? "light" : "dark")} onThemeChange={setTheme} isSidebarOpen={isSidebarOpen} onToggleSidebar={() => setIsSidebarOpen(previous => !previous)}
       folders={folders} activeSession={activeSession} isHomeView={isHomeView} messages={messages} turnSkillIds={turnSkillIds} currentMode={currentMode} onModeChange={setCurrentMode} completedUnread={completedUnread} loadingHistory={activeSession !== null && loadingHistory === activeSession.id}
       onSelectSession={handleSelectSession} onNewTask={handleNewTask} onDeleteSession={handleDeleteSession} onArchiveSession={handleArchiveSession} onRenameSession={window.boss ? handleRenameSession : undefined} onSendMessage={handleSendMessage} onQueueMessage={handleQueueMessage} onCheckQueueSubmission={handleCheckQueueSubmission} queueItems={queueItems} queueTotalItems={queueMeta.totalItems} queueActiveItems={queueMeta.activeItems} queueTruncated={queueMeta.truncated} onRemoveQueueItem={handleRemoveQueueItem} onRetryQueueItem={handleRetryQueueItem} onReadQueueItem={handleReadQueueItem} onUpdateQueueItem={capabilities?.queueUpdate === true ? handleUpdateQueueItem : undefined} onSteerQueueItem={capabilities?.queueSteer === true ? handleSteerQueueItem : undefined} steerAvailable={Boolean(activeSession && runningThreadIds.has(activeSession.id))} onRefreshQueue={handleRefreshQueue} autoCompactionConfig={capabilities?.autoCompactionConfig === true} simulateLocal={preview} harnessUp={harnessUp} sessionsLoaded={sessionsLoaded}
       onCreateConnectionSession={createConnectionSession}
@@ -1418,7 +1478,7 @@ export function App(): JSX.Element {
       onOpenUsage={usageSupported && contextThreadId && !preview ? openUsage : undefined}
       onOpenExport={exportSupported && contextThreadId && !preview ? () => setExportTarget({ threadId: contextThreadId, title: activeSession?.title ?? "" }) : undefined}
       onOpenShortcuts={() => setIsShortcutsOpen(true)} onReviewDiff={() => { setDiffThreadId(activeSession?.id ?? null); setIsDiffModalOpen(true); }} onRevertDiff={() => setIsRevertModalOpen(true)} />
-    {error && <div className="app-toast app-toast-surface" role="alert"><span>{error}</span>{!harnessUp && window.boss && <button onClick={() => { void reconnectHarness().then(status => {
+    {error && <div className="app-toast app-toast-surface" role="alert"><span>{error}</span>{errorLoginRequired && loginEntryRef.current && <button onClick={() => { loginEntryRef.current?.(); }}>重新登录</button>}{!harnessUp && window.boss && <button onClick={() => { void reconnectHarness().then(status => {
       // 重连结果以主进程返回的连接状态为准：仍未就绪时给出启动失败原因与本地自检结论，
       // 与连接状态通知使用同一套文案，不会互相覆盖成不同说法。
       showError(status.running ? "" : noticeFromStatus(connectionRef, status)

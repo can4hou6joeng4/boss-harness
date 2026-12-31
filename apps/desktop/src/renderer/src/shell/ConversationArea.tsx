@@ -1055,7 +1055,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     <div className="tool-code-preview">{item.toolUse.input}</div>
                     {item.toolUse.source && <ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />}
                     {(item.toolUse.errorCode || item.toolUse.recoveryAction) && (
-                      <ToolOutcomeMeta errorCode={item.toolUse.errorCode} recoveryAction={item.toolUse.recoveryAction} />
+                      <ToolOutcomeMeta errorCode={item.toolUse.errorCode} recoveryAction={item.toolUse.recoveryAction} onLogin={onLogin} />
                     )}
                     {item.toolUse.result && (
                       <div className="tool-result-inline">

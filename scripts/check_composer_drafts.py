@@ -94,6 +94,7 @@ COMPOSER_FRAGMENTS = (
     "settle(previous => clearFoundQueueDraft(previous, pending));",
     "updateDraft(previous => settleRejectedComposerSubmit(previous, submitted.id, queueing, queueRequest));",
     ': "提交结果尚未确认；内容已保留在输入框，请先核对聊天记录再决定是否重发。");',
+    '"队列提交结果尚未确认；可在队列面板核对，恢复原消息后再次提交会使用同一请求编号。"',
 )
 
 # 核对命中与发送成功共用同一边界：正文 / 附件按原请求清理，技能只移除已提交的 id。
@@ -937,8 +938,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_composer_drafts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_composer_drafts.py")
-    if "共 74 项结构、96 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 74 项结构、96 项行为")
+    if "共 75 项结构、96 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 75 项结构、96 项行为")
     return 2
 
 

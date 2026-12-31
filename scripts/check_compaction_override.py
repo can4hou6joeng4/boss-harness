@@ -130,7 +130,15 @@ def _check_structure() -> int:
         raise ValueError(f"{APP} 的排队发送只有在明确拒绝时恢复覆盖")
     if "throw cause;" not in queue:
         raise ValueError(f"{APP} 的排队发送恢复后必须继续抛出原错误")
-    checked += 1
+    if queue.count("queueFollowUp(") != 1:
+        raise ValueError(f"{APP} 的排队发送回执未确认时不得自动重发")
+    if queue.count("queueReads.current.issue(session.id)") != 1 or queue.count("listQueue(session.id)") != 1:
+        raise ValueError(f"{APP} 的排队发送非拒绝异常必须按读取守卫重读一次队列")
+    if "read.commit(() => applyQueuePage(page, session.id))" not in queue:
+        raise ValueError(f"{APP} 的排队发送重读回执必须经读取守卫提交")
+    if "catch { /* 重读失败不掩盖原提交错误" not in queue:
+        raise ValueError(f"{APP} 的排队发送重读失败不得掩盖原提交错误")
+    checked += 2
 
     # 读取默认值的回执判定必须同时含编辑版本比较与改动标记判定，缺一不可。
     if module.count(READ_GUARD) != 1:

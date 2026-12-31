@@ -31,3 +31,33 @@ export function loginViewGoneSummary(details: RendererGoneDetails | null | undef
   if (details?.reason === "clean-exit") return "官方登录页已关闭，请重新打开官方页面";
   return `官方登录页界面进程已退出：${rendererGoneSummary(details)}，请重新打开官方页面`;
 }
+
+/** 内核拒绝/忙与凭据读取失败的结构化原因；只按 code 输出固定中文，不回显原始消息。 */
+const LOGIN_FAILURE_REASONS: Record<string, string> = {
+  CHECK_BUSY: "内核正在执行平台检查，请稍后重试",
+  CLI_UNAVAILABLE: "上游 CLI 不可用，请检查本机环境后重试",
+  LOGIN_CREDENTIAL_EXTRACTION_FAILED: "未能从官方页面读取登录凭据，请重新打开官方页面",
+  CONNECTION_FAILED: "内核连接失败，请确认本机连接后重试",
+  INVALID_PARAM: "登录请求参数无效，请更新内核后重试",
+  NOT_SUPPORTED: "当前内核不支持该登录操作，请更新内核后重试",
+  LOGIN_SAVE_START_FAILED: "登录保存未能开始，请稍后重试",
+  LOGIN_INCOMPLETE: "登录流程未完成，请重新打开官方页面",
+  LOGIN_READBACK_FAILED: "读取登录状态失败，请检查本机连接后重试",
+  LOGIN_SAVE_FAILED: "保存登录态失败，请检查本机连接与内核状态后重试",
+};
+
+const LOGIN_FAILURE_UNKNOWN = "登录失败，请检查本机连接与内核状态后重试";
+const LOGIN_FAILURE_DISCONNECTED = "未能连接本机内核或请求超时，请确认本机连接后重试";
+
+/**
+ * 平台登录失败摘要的固定原因文案。
+ *
+ * 有结构化 code 时按 code 映射，区分内核拒绝/忙与登录业务失败；没有 code 的
+ * 请求错误（连接未就绪、断连、超时）归为本机连接问题；未识别 code 用通用文案。
+ * 原始异常消息只进本地日志，不进入界面摘要。
+ */
+export function loginFailureReason(error: unknown): string {
+  const { code } = loginFailureDetail(error);
+  if (!code) return LOGIN_FAILURE_DISCONNECTED;
+  return LOGIN_FAILURE_REASONS[code] ?? LOGIN_FAILURE_UNKNOWN;
+}

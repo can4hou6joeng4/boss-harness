@@ -368,7 +368,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
       // 回调异常不能证明消息未转交；保留内容并解除提交锁，核对后允许人工重试。
       updateDraft(previous => settleRejectedComposerSubmit(previous, submitted.id, queueing, queueRequest));
       if (alive.current && draftRef.current.id === submitted.id) setNotice(queueing
-        ? "队列提交结果尚未确认；恢复原消息后再次提交会使用同一请求编号。"
+        ? "队列提交结果尚未确认；可在队列面板核对，恢复原消息后再次提交会使用同一请求编号。"
         : "提交结果尚未确认；内容已保留在输入框，请先核对聊天记录再决定是否重发。");
     } finally { sendingRef.current = false; }
   };
