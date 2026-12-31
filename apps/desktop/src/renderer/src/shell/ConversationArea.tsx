@@ -1019,6 +1019,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               approvalRemembered={approvalSubmission.remember[item.id] || false}
               setApprovalRemember={approvalSubmission.setRemember}
               textareaRef={textareaRef}
+              tools={tools}
               onLogin={onLogin}
             />
             {summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
@@ -1147,6 +1148,7 @@ interface MessageRowProps {
   approvalRemembered: boolean;
   setApprovalRemember: (messageId: string, checked: boolean) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  tools: ToolSummary[];
   onLogin?: () => void;
 }
 
@@ -1155,7 +1157,7 @@ const MessageRow = React.memo(function MessageRow({
   item, actions, findMatch, currentFindId, focusFlash, turnSkillIds, skills, archived, simulateLocal,
   contextEditingAllowed, canBranch, planEditing, planDrafts, setMessages, setPlanEditing, setPlanDrafts,
   questionPicks, questionSubmissions, feedbackChoice, copyFeedback, feedbackNoteText, retryTitle, retryBlocked,
-  approvalPendingMessageId, approvalRemembered, setApprovalRemember, textareaRef, onLogin,
+  approvalPendingMessageId, approvalRemembered, setApprovalRemember, textareaRef, tools, onLogin,
 }: MessageRowProps) {
   const { requestMessageEdit, rememberBlock, handleApproval, handleQuestionToggle, handleQuestionSubmit, handleRetry, toggleFeedback } = actions;
   const contextEditingEnabled = contextEditingAllowed && Boolean(item.turnId);
