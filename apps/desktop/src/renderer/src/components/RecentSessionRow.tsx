@@ -10,7 +10,7 @@ export interface RecentSessionRowProps {
 }
 
 export function RecentSessionRow({ session, project, now, onSelect }: RecentSessionRowProps) {
-  return <button className="recent-row" onClick={() => onSelect(session)}>
+  return <button className="recent-row recent-session-row-surface" onClick={() => onSelect(session)}>
     <span className="recent-row-icon"><IconHistory size={18} /></span>
     <span><strong>{session.title}</strong><small>{project}</small></span>
     <time dateTime={session.updatedAt}>{session.updatedAt ? formatRelativeTime(session.updatedAt, now) : session.timeAgo}</time>

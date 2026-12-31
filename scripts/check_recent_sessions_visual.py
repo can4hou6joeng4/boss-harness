@@ -19,6 +19,7 @@ MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/recent-sessions.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 WORKSPACE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
+PRIMITIVE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-primitives.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCRIPT = "check_recent_sessions_visual.py"
 RECENTS_SCOPE = ".recent-sessions-surface"
@@ -137,7 +138,7 @@ SIDEBAR_SESSION_DECLARATIONS = {
 LEGACY_SIDEBAR_SESSION = re.compile(r"(?m)^\s*\.(?:sidebar-session(?:\.(?:selected|is-hidden))?|session-select|session-title|session-(?:hidden|archived|failure|queue|approval|completed)-badge|session-state(?:\.(?:running|interrupted|failed))?)(?=$|[\s.:#>+~,{\[])")
 LEGACY_RECENT_ROW = re.compile(r"(?m)^\s*\.recent-row(?:-[\w-]+)?(?=$|[\s.:#>+~,\[{])")
 WORKSPACE_RECENT_ROW_RULE = re.compile(
-    r"(?ms)^\s*\.workspace-pages-surface\s+\.recent-row[^{}]*\{([^{}]*)\}"
+    r"(?ms)^\s*\.recent-session-row-surface[^{}]*\{([^{}]*)\}"
 )
 MIGRATED_ROW_PROPERTIES = re.compile(
     r"(?:^|;)\s*(?:width|display|align-items|text-align|cursor|white-space|overflow|text-overflow)\s*:",
@@ -341,6 +342,7 @@ def main() -> int:
         style = read(STYLE)
         replica = strip_comments(read(REPLICA))
         workspace_style = strip_comments(read(WORKSPACE_STYLE))
+        primitive_style = strip_comments(read(PRIMITIVE_STYLE))
         docs = read(DOCS)
         cleaned = strip_comments(style)
         parsed = rules(cleaned)
@@ -349,7 +351,7 @@ def main() -> int:
         structures += expect('data-screen-label="最近聊天"' in workspace, "最近聊天屏幕标记缺失")
         structures += expect("ref={recentsSearch}" in workspace and 'aria-label="筛选最近聊天"' in workspace, "搜索框契约缺失")
         structures += expect("data-recents-search-clear" in workspace and "onClick={clearRecentsFilter}" in workspace, "搜索清除契约缺失")
-        structures += expect("className=\"recent-table\"" in workspace and "className=\"recent-row\"" in recent_row, "最近列表结构缺失")
+        structures += expect("className=\"recent-table\"" in workspace and "className=\"recent-row recent-session-row-surface\"" in recent_row, "最近列表结构缺失")
         structures += expect("onClick={() => onSelect(session)}" in recent_row and "key={session.id}" in workspace, "最近行选择契约缺失")
         structures += expect(all(f'data-recents-empty=\"{value}\"' in workspace for value in ("none", "archived", "no-match")), "最近聊天空态不完整")
         structures += expect(all(fragment in workspace for fragment in ("onNewTask", "onShowArchived", "onShowHidden", "archivedReveal.current = true", "hiddenReveal.current = true", "archivedHeading.current?.focus()")), "最近聊天回调或焦点契约缺失")
@@ -383,11 +385,13 @@ def main() -> int:
         for selector, declarations in SIDEBAR_SESSION_DECLARATIONS.items():
             bodies = [body for parsed_selector, body, contexts in parsed if parsed_selector == selector and not contexts]
             structures += expect(has_unique_declarations(bodies, declarations), f"{selector} 声明不完整")
-        workspace_row_bodies = WORKSPACE_RECENT_ROW_RULE.findall(workspace_style)
+        workspace_row_bodies = WORKSPACE_RECENT_ROW_RULE.findall(primitive_style)
         structures += expect(
             bool(workspace_row_bodies) and not any(MIGRATED_ROW_PROPERTIES.search(body) for body in workspace_row_bodies),
-            "workspace-pages.css 的 recent-row 共享规则与专属基础声明冲突",
+            "workspace-primitives.css 的最近会话行基础规则与专属声明冲突",
         )
+        structures += expect(".recent-session-row-surface" in primitive_style and ":focus-visible" in primitive_style and "@media (max-width: 699px)" in primitive_style and "@media (prefers-reduced-motion: reduce)" in primitive_style and "transition-duration: 0.01ms" in primitive_style, "最近会话行基础组件样式契约缺失")
+        structures += expect(not re.search(r"(?m)^\s*\.workspace-pages-surface\s+\.recent-row\b", workspace_style), "workspace-pages.css 不得保留 recent-row 规则")
         workspace_import = main_source.find('import "./styles/workspace-pages.css";')
         recents_import = main_source.find('import "./styles/recent-sessions.css";')
         structures += expect(".recent-sessions-surface .page-heading" not in style, "最近聊天标题样式应由共享 WorkspacePages scoped 壳层提供")

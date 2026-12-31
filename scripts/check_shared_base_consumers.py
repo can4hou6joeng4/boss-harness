@@ -83,7 +83,8 @@ SHARED_TOKEN_CLASSES = frozenset(
 
 CONSUMERS = {
     "page": {
-        "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx": ("page-heading", "page-search", "page-empty"),
+        "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx": ("page-search", "page-empty"),
+        "apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx": ("page-heading",),
         "apps/desktop/src/renderer/src/components/WorkspaceSkills.tsx": ("page-search", "page-section-head", "page-tool-empty"),
         "apps/desktop/src/renderer/src/components/WorkspaceInstructionsSection.tsx": ("page-section-head", "page-tool-empty"),
         "apps/desktop/src/renderer/src/components/ConnectedToolsSection.tsx": ("page-section-title",),
