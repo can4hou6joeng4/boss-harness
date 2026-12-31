@@ -22,6 +22,13 @@ from boss_harness.models.types import ModelRequest, UserMessage
 
 SUMMARY_MAX_TOKENS = 8_192
 SUMMARY_MAX_REQUESTS = 32
+SUMMARY_REMOVAL_PERCENTAGES = (0, 10, 20, 50, 100)
+#: 删减时从 toolCall 条目移除的结果字段：完整结果、模型结果、摘要与投影占位。
+_SUMMARY_PRUNABLE_RESULT_FIELDS = (
+    "result", "resultSummary", "modelResult", "resultOmitted", "resultUnavailable",
+    "resultRef", "resultPreview",
+)
+_SUMMARY_PRUNED_RESULT_MARKER = "resultPruned"
 #: 压缩摘要的最小字符数（按字母、数字与表意字符计数）。低于该值的输出多为
 #: 「摘要」「N/A」「待补充」这类占位文本；真实摘要需要保留职位、候选人、证据与待办，
 #: 小窗口压缩也远高于此。
@@ -578,3 +585,103 @@ def finalize_compaction_summary(summary: str, previous_summary: str = "", *,
         raise SummarySkeletonError("摘要固定四节全部为空，缺少实质内容")
     recovered = recover_hard_facts(canonical, previous_summary)
     return enforce_summary_limits(recovered, character_limit=character_limit)
+
+
+def summary_is_truncated(stop_reason: str | None) -> bool:
+    """Summary output hit the model output limit and must not be committed."""
+    return stop_reason == "length"
+
+
+def _summary_result_is_error(item: dict) -> bool:
+    """Whether a toolCall item records a failure, rejection or unknown outcome."""
+    for key in ("status", "executionState"):
+        value = item.get(key)
+        if value is not None and value != "completed":
+            return True
+    execution = item.get("summaryExecutionStatus")
+    if isinstance(execution, dict) and execution.get("state") not in (None, "completed"):
+        return True
+    if item.get("errorCode") is not None or item.get("recoveryAction") is not None:
+        return True
+    result = item.get("result")
+    if isinstance(result, dict):
+        if result.get("ok") is False or result.get("error"):
+            return True
+        if result.get("ok") is True:
+            return False
+    # 缺少成功标志的状态不明工具结果同样保留，避免删掉可能记录原始错误的条目。
+    return not (_is_completed_tool_status(item))
+
+
+def _is_completed_tool_status(item: dict) -> bool:
+    for key in ("executionState", "status"):
+        value = item.get(key)
+        if value == "completed":
+            return True
+    execution = item.get("summaryExecutionStatus")
+    return isinstance(execution, dict) and execution.get("state") == "completed"
+
+
+def _canonical_prune_text(value: object) -> str | None:
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                          allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def prune_summary_source(source: str, removal_percent: int) -> str:
+    """Drop old successful tool results from summary material by removal percentage.
+
+    Only ``toolCall`` result payloads are candidates; messages, previous
+    checkpoints, call arguments, status, error codes and failed / rejected /
+    unknown-outcome results are kept. Candidates are pruned oldest first until
+    their canonical character weight reaches the requested percentage. A zero
+    percentage or a source with no prunable result is returned byte-for-byte.
+    """
+    if removal_percent not in SUMMARY_REMOVAL_PERCENTAGES:
+        raise ValueError("删减比例必须是 0、10、20、50 或 100")
+    if removal_percent == 0:
+        return source
+    newline = source.find("\n")
+    header, body = (source[:newline + 1], source[newline + 1:]) if newline >= 0 else ("", source)
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError, RecursionError):
+        return source
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        return source
+    items = payload["items"]
+    candidates: list[tuple[int, int]] = []
+    for position, item in enumerate(items):
+        if not isinstance(item, dict) or item.get("kind") != "toolCall":
+            continue
+        if _summary_result_is_error(item):
+            continue
+        fields = {key: item[key] for key in _SUMMARY_PRUNABLE_RESULT_FIELDS if key in item}
+        if not fields:
+            continue
+        weight = _canonical_prune_text(fields)
+        if weight is None:
+            continue
+        candidates.append((position, len(weight)))
+    total = sum(weight for _, weight in candidates)
+    if not candidates or total <= 0:
+        return source
+    target = max(1, (total * removal_percent + 99) // 100)
+    selected: set[int] = set()
+    removed = 0
+    for position, weight in candidates:
+        if removed >= target:
+            break
+        selected.add(position)
+        removed += weight
+    for position in selected:
+        item = items[position]
+        for key in _SUMMARY_PRUNABLE_RESULT_FIELDS:
+            item.pop(key, None)
+        item[_SUMMARY_PRUNED_RESULT_MARKER] = True
+    rendered = _canonical_prune_text(payload)
+    if rendered is None:
+        return source
+    return header + rendered

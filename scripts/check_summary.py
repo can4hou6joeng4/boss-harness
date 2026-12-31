@@ -27,15 +27,19 @@ from boss_harness.summary import (  # noqa: E402
     SUMMARY_MAX_REQUESTS,
     SUMMARY_MAX_TOKENS,
     SUMMARY_PLACEHOLDERS,
+    SUMMARY_REMOVAL_PERCENTAGES,
     SUMMARY_SYSTEM,
     SummaryPlanner,
+    prune_summary_source,
     summary_is_degenerate,
+    summary_is_truncated,
     summary_source_fits_request_limit,
 )
 
 CONSTANT_FRAGMENTS = (
     "SUMMARY_MAX_TOKENS = 8_192\n",
     "SUMMARY_MAX_REQUESTS = 32\n",
+    "SUMMARY_REMOVAL_PERCENTAGES = (0, 10, 20, 50, 100)\n",
     "COMPACTION_SUMMARY_MIN_CHARACTERS = 8\n",
     "SUMMARY_PLACEHOLDERS = frozenset({\n",
     "SUMMARY_SYSTEM = (\n",
@@ -99,6 +103,16 @@ FRAGMENT_FRAGMENTS = (
     'if budget["withinBudget"]:',
     "if low == start:",
     "return SummaryFragment(self._request(start, low, previous, index), start, low, index)",
+)
+PRUNE_FRAGMENTS = (
+    "def summary_is_truncated(stop_reason: str | None) -> bool:",
+    'return stop_reason == "length"',
+    "def prune_summary_source(source: str, removal_percent: int) -> str:",
+    "if removal_percent not in SUMMARY_REMOVAL_PERCENTAGES:",
+    'raise ValueError("删减比例必须是 0、10、20、50 或 100")',
+    "if removal_percent == 0:",
+    "return source",
+    'newline = source.find("\\n")',
 )
 LIMIT_ORDER = (
     "def summary_source_fits_request_limit(source: str, config: ModelConfig,",
@@ -299,6 +313,73 @@ def _behavior_checks() -> int:
         summary_source_fits_request_limit(
             over_limit.source, over_limit.config, over_limit.capabilities),
         False, "超过 32 步拒绝")
+
+    checked += _expect_value(SUMMARY_REMOVAL_PERCENTAGES, (0, 10, 20, 50, 100), "删减比例档位")
+    for stop_reason, expected in (("length", True), ("stop", False), ("tool_use", False),
+                                  ("error", False), (None, False)):
+        checked += _expect_value(summary_is_truncated(stop_reason), expected,
+                                 f"截断判定 {stop_reason!r}")
+    header = "只读材料头\n"
+    items = [
+        {"kind": "userMessage", "id": "u1", "text": "用户要求筛选岗位"},
+        {"kind": "toolCall", "id": "old", "toolName": "boss_job_search",
+         "status": "completed", "executionState": "completed",
+         "arguments": {"query": "前端"}, "result": {"ok": True, "data": "旧结果" * 400},
+         "modelResult": "旧模型结果" * 100, "resultSummary": "旧摘要"},
+        {"kind": "toolCall", "id": "failed", "toolName": "boss_job_search",
+         "status": "failed", "executionState": "failed", "errorCode": "UPSTREAM_ERROR",
+         "result": {"ok": False, "error": {"message": "原始错误"}},
+         "resultSummary": "失败摘要"},
+        {"kind": "toolCall", "id": "recent", "toolName": "boss_job_search",
+         "status": "completed", "executionState": "completed", "result": {"ok": True, "data": "新结果"},
+         "resultSummary": "新摘要"},
+        {"kind": "assistantMessage", "id": "a1", "text": "最近回复"},
+    ]
+    material = header + json.dumps({"previousCheckpoint": {"summary": "已有检查点"}, "items": items},
+                                   ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                                   allow_nan=False)
+    checked += _expect_value(prune_summary_source(material, 0), material, "零比例逐字节不变")
+    for percent in SUMMARY_REMOVAL_PERCENTAGES:
+        pruned = prune_summary_source(material, percent)
+        checked += _expect_value(pruned.startswith(header), True, f"删减保留材料头 {percent}")
+        payload = json.loads(pruned[len(header):])
+        checked += _expect_value(payload["previousCheckpoint"], {"summary": "已有检查点"},
+                                 f"删减保留检查点 {percent}")
+        retained = payload["items"]
+        checked += _expect_value((retained[0], retained[2], retained[4]), (items[0], items[2], items[4]),
+                                 f"删减保留消息与错误 {percent}")
+        if percent == 10:
+            checked += _expect_value((retained[1].get("resultPruned"), retained[3].get("resultPruned")),
+                                     (True, None), "按比例删减最旧工具结果")
+            checked += _expect_value("result" in retained[1], False, "删减移除结果字段 10")
+            checked += _expect_value(retained[3].get("result"), {"ok": True, "data": "新结果"},
+                                     "比例未达时保留较新结果 10")
+        elif percent == 100:
+            checked += _expect_value((retained[1].get("resultPruned"), retained[3].get("resultPruned")),
+                                     (True, True), "全量删减所有成功工具结果")
+            checked += _expect_value(
+                any(key in retained[1] for key in ("result", "modelResult", "resultSummary")),
+                False, "全量删减清除结果字段 100")
+            checked += _expect_value(retained[1].get("arguments"), {"query": "前端"},
+                                     "全量删减保留调用参数 100")
+        else:
+            checked += _expect_value(retained[3].get("resultPruned"), None,
+                                     f"未命中档位不改动较新结果 {percent}")
+    try:
+        prune_summary_source(material, 5)
+    except ValueError as error:
+        checked += _expect_value(str(error), "删减比例必须是 0、10、20、50 或 100", "非法删减比例拒绝")
+    else:
+        raise ValueError("摘要删减应拒绝非法比例")
+    only_messages = header + json.dumps({"items": [items[0], items[4]]}, ensure_ascii=False,
+                                         sort_keys=True, separators=(",", ":"))
+    checked += _expect_value(prune_summary_source(only_messages, 100), only_messages,
+                             "无可删结果逐字节不变")
+    malformed = header + "不是 JSON"
+    checked += _expect_value(prune_summary_source(malformed, 100), malformed,
+                             "不可解析材料逐字节不变")
+    checked += _expect_value(prune_summary_source("没有换行的原文", 100), "没有换行的原文",
+                             "非材料格式逐字节不变")
     return checked
 
 
@@ -310,6 +391,7 @@ def check_summary() -> int:
     checked += _expect(DEGENERATE_FRAGMENTS, module, MODULE)
     checked += _expect(REQUEST_FRAGMENTS, module, MODULE)
     checked += _expect(FRAGMENT_FRAGMENTS, module, MODULE)
+    checked += _expect(PRUNE_FRAGMENTS, module, MODULE)
     checked += _ordered(LIMIT_ORDER, module, MODULE)
     # 先拒绝超长滚动摘要，再做二分切分；顺序变化会让已有摘要被截断。
     checked += _ordered(

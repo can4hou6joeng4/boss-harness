@@ -60,10 +60,12 @@ from boss_harness.request_snapshot import RequestSnapshotStore
 from boss_harness.tool_results import MAX_PAGE_BYTES, project_item, read_result_chunk, wire_size
 from boss_harness.tool_bundle import ToolBundle
 from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_CHARACTERS,
-                                  SUMMARY_MAX_REQUESTS, SUMMARY_SKELETON_INSTRUCTION,
-                                  SUMMARY_SYSTEM, SummaryLimitExceeded, SummaryPlanner,
-                                  SummarySkeletonError, finalize_compaction_summary,
-                                  summary_is_degenerate, summary_source_fits_request_limit)
+                                  SUMMARY_MAX_REQUESTS, SUMMARY_REMOVAL_PERCENTAGES,
+                                  SUMMARY_SKELETON_INSTRUCTION, SUMMARY_SYSTEM,
+                                  SummaryLimitExceeded, SummaryPlanner, SummarySkeletonError,
+                                  finalize_compaction_summary, prune_summary_source,
+                                  summary_is_degenerate, summary_is_truncated,
+                                  summary_source_fits_request_limit)
 from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed
 from boss_harness.settings import load_auto_compaction, save_auto_compaction
 from boss_harness.context import NoCompactionSource
@@ -2058,7 +2060,7 @@ class ApplicationService:
                     "abandonedTurnIds": job["abandonedTurnIds"], "summaryJobId": job["jobId"],
                     "summaryProvider": config.provider, "summaryModel": config.model,
                     "summaryEffort": config.effort, "modelRequestCount": job["modelRequestCount"],
-                    "sourceCharacters": len(source), "sourceTextDigest": planner.source_digest},
+                    "sourceCharacters": len(planner.source), "sourceTextDigest": planner.source_digest},
                     on_committed=lambda: job.update(status="completed"))
                 job.update(result=self.sessions.read_leaf(thread_id))
         except _CompactionCancelled:
@@ -2951,6 +2953,9 @@ class ApplicationService:
             raise _CompactionFailure("COMPACTION_PROVIDER_ERROR", error, assistant=assistant)
         if assistant is None:
             raise _CompactionFailure("COMPACTION_INCOMPLETE", "摘要模型未返回完成响应")
+        if summary_is_truncated(assistant.stop_reason):
+            raise _CompactionFailure("COMPACTION_SUMMARY_TRUNCATED",
+                                     "摘要模型输出达到输出上限，内容不完整且未写入检查点", assistant=assistant)
         if assistant.stop_reason != "stop":
             raise _CompactionFailure("COMPACTION_INVALID_STOP_REASON",
                                      "摘要模型未以正常停止原因结束", assistant=assistant)
@@ -2990,63 +2995,82 @@ class ApplicationService:
         config: ModelConfig = job["config"]
         thread_id = job["threadId"]
         capabilities = self.model_catalog.resolve(config.provider, config.model)
-        planner = SummaryPlanner(source, config, capabilities,
-                                 system=(SUMMARY_SYSTEM if system is None else system)
-                                 + SUMMARY_SKELETON_INSTRUCTION)
-        offset, summary = 0, ""
-        for index in range(1, SUMMARY_MAX_REQUESTS + 1):
-            if job["cancel"].is_set():
-                raise _CompactionCancelled
-            planner.config = config
-            fragment = planner.fragment(offset, summary, index)
-            summary_request = replace(fragment.request, recovery_budget=job["recoveryBudget"])
-            prepared, budget = self.context.prepare(summary_request, capabilities, provider=config.provider)
-            try:
-                prepared, _ = check_model_request(self.lifecycle_hooks, config, prepared, budget,
-                    purpose="compaction", request_index=index - 1, cancel_event=job["cancel"],
-                    thread_id=thread_id, turn_id=job.get("turnId"), job_id=job["jobId"])
-            except ModelRequestRejected as exc:
+        request_count = 0
+        truncated: _CompactionFailure | None = None
+        planner: SummaryPlanner | None = None
+        summary = ""
+        for removal_percent in SUMMARY_REMOVAL_PERCENTAGES:
+            pruned_source = prune_summary_source(source, removal_percent)
+            planner = SummaryPlanner(pruned_source, config, capabilities,
+                                     system=(SUMMARY_SYSTEM if system is None else system)
+                                     + SUMMARY_SKELETON_INSTRUCTION)
+            with self.runtimes.lock:
+                job["totalCharacters"] = len(planner.source)
+                job["processedCharacters"] = 0
+            offset, summary = 0, ""
+            for index in range(1, SUMMARY_MAX_REQUESTS + 1):
                 if job["cancel"].is_set():
-                    raise _CompactionCancelled from None
-                record_model_rejection(self.sessions, thread_id, exc)
+                    raise _CompactionCancelled
+                planner.config = config
+                fragment = planner.fragment(offset, summary, index)
+                summary_request = replace(fragment.request, recovery_budget=job["recoveryBudget"])
+                prepared, budget = self.context.prepare(summary_request, capabilities, provider=config.provider)
+                try:
+                    prepared, _ = check_model_request(self.lifecycle_hooks, config, prepared, budget,
+                        purpose="compaction", request_index=index - 1, cancel_event=job["cancel"],
+                        thread_id=thread_id, turn_id=job.get("turnId"), job_id=job["jobId"])
+                except ModelRequestRejected as exc:
+                    if job["cancel"].is_set():
+                        raise _CompactionCancelled from None
+                    record_model_rejection(self.sessions, thread_id, exc)
+                    with self.runtimes.lock:
+                        job["requestRejected"] = True
+                    raise
+                if job["cancel"].is_set():
+                    raise _CompactionCancelled
+                request_count += 1
                 with self.runtimes.lock:
-                    job["requestRejected"] = True
-                raise
-            if job["cancel"].is_set():
-                raise _CompactionCancelled
-            with self.runtimes.lock:
-                job["modelRequestCount"] = index
-            try:
-                assistant = self._stream_compaction(job["provider"], prepared, job["cancel"],
-                                                    character_limit=planner.character_limit)
-            except _CompactionFailure as exc:
-                if exc.assistant is not None:
-                    # 终态响应即使未上报 usage 也记为一次请求（usage 为 null），不伪造全零。
-                    self._record_compaction_usage(job, prepared, budget, fragment, planner, index,
-                                                  exc.assistant, failure_code=exc.code)
-                raise
-            self._record_compaction_usage(job, prepared, budget, fragment, planner, index, assistant)
-            summary, offset = assistant.text().strip(), fragment.end
-            with self.runtimes.lock:
-                job["processedCharacters"] = offset
-            self._emit_committed("context/compactionProgress", self._compaction_public(job))
-            if offset == len(source):
-                break
-        else:
-            raise _CompactionFailure("COMPACTION_REQUEST_LIMIT", "摘要达到 32 次模型请求上限，未写入检查点")
-        previous_summary = job.get("previousSummary")
-        if not isinstance(previous_summary, str):
-            previous_summary = ("" if job.get("kind") == "branchSummary"
-                                else self.context.current_checkpoint_summary(thread_id))
-        try:
-            summary = finalize_compaction_summary(
-                summary, previous_summary,
-                character_limit=min(planner.character_limit, SUMMARY_MAX_CHARACTERS))
-        except SummaryLimitExceeded as exc:
-            raise _CompactionFailure("COMPACTION_TOO_LARGE", str(exc)) from None
-        except SummarySkeletonError as exc:
-            raise _CompactionFailure("COMPACTION_SUMMARY_DEGENERATE", str(exc)) from None
-        return summary, planner
+                    job["modelRequestCount"] = request_count
+                try:
+                    assistant = self._stream_compaction(job["provider"], prepared, job["cancel"],
+                                                        character_limit=planner.character_limit)
+                except _CompactionFailure as exc:
+                    if exc.assistant is not None:
+                        # 终态响应即使未上报 usage 也记为一次请求（usage 为 null），不伪造全零。
+                        self._record_compaction_usage(job, prepared, budget, fragment, planner, index,
+                                                      exc.assistant, failure_code=exc.code)
+                    if exc.code == "COMPACTION_SUMMARY_TRUNCATED":
+                        truncated = exc
+                        break
+                    raise
+                self._record_compaction_usage(job, prepared, budget, fragment, planner, index, assistant)
+                truncated = None
+                summary, offset = assistant.text().strip(), fragment.end
+                with self.runtimes.lock:
+                    job["processedCharacters"] = offset
+                self._emit_committed("context/compactionProgress", self._compaction_public(job))
+                if offset == len(planner.source):
+                    break
+            else:
+                raise _CompactionFailure("COMPACTION_REQUEST_LIMIT", "摘要达到 32 次模型请求上限，未写入检查点")
+            if offset == len(planner.source):
+                previous_summary = job.get("previousSummary")
+                if not isinstance(previous_summary, str):
+                    previous_summary = ("" if job.get("kind") == "branchSummary"
+                                        else self.context.current_checkpoint_summary(thread_id))
+                try:
+                    summary = finalize_compaction_summary(
+                        summary, previous_summary,
+                        character_limit=min(planner.character_limit, SUMMARY_MAX_CHARACTERS))
+                except SummaryLimitExceeded as exc:
+                    raise _CompactionFailure("COMPACTION_TOO_LARGE", str(exc)) from None
+                except SummarySkeletonError as exc:
+                    raise _CompactionFailure("COMPACTION_SUMMARY_DEGENERATE", str(exc)) from None
+                return summary, planner
+        message = ("摘要模型输出达到输出上限，按 0%、10%、20%、50%、100% 删减旧工具结果重试后仍被截断，"
+                   "未写入检查点；请提高摘要模型输出上限、改用其他摘要模型或新建会话")
+        raise _CompactionFailure("COMPACTION_SUMMARY_TRUNCATED", message,
+                                 assistant=truncated.assistant if truncated is not None else None)
 
     def _run_compaction(self, job: dict) -> None:
         thread_id = job["threadId"]
@@ -3079,12 +3103,15 @@ class ApplicationService:
                 except ContextBudgetExceeded:
                     raise _CompactionFailure("COMPACTION_INSUFFICIENT",
                                              "摘要与保留回合仍超过完整请求预算；请减少保留范围或新建会话") from None
+                if projection:
+                    projection = {**projection,
+                                  "summaryProjectionCharactersAfter": len(planner.source)}
                 self.context.compact(
                     thread_id, summary, job["throughTurnId"], plan["sourceDigest"], origin="model",
                     metadata={"summaryJobId": job["jobId"], "summaryProvider": config.provider,
                               "summaryModel": config.model, "summaryEffort": config.effort,
                               "modelRequestCount": job["modelRequestCount"],
-                              "sourceCharacters": len(source), "sourceTextDigest": planner.source_digest,
+                              "sourceCharacters": len(planner.source), "sourceTextDigest": planner.source_digest,
                               **projection},
                     _on_committed=lambda: job.update(status="completed"))
                 result = self.on_context_read({"threadId": thread_id})
@@ -3204,7 +3231,8 @@ class ApplicationService:
                  budget["inputBudget"] * policy.trigger_percent)):
             turn["automaticCompactionRequestIndex"] = request_index
             replacement = self._compact_during_turn(turn, request,
-                "threshold" if budget["withinBudget"] else "budget", required=False,
+                "threshold" if budget["withinBudget"] else "budget",
+                required=not budget["withinBudget"],
                 retention_request=replace(request, max_tokens=budget["outputReserve"]))
             if replacement is not None:
                 replacement = self._apply_session_reasoning(turn["threadId"], config, replacement)
@@ -3302,11 +3330,15 @@ class ApplicationService:
                     raise ContextCompactionFailed("COMPACTION_INSUFFICIENT",
                         "摘要与当前请求仍超过完整预算；请减少输入或保留范围，或新建会话") from None
                 owned()
+                if projection:
+                    projection = {**projection,
+                                  "summaryProjectionCharactersAfter": len(planner.source)}
                 self.context.compact(thread_id, summary, plan["throughTurnId"], plan["sourceDigest"],
                     origin="model", metadata={"summaryJobId": job_id, "summaryProvider": config.provider,
                         "summaryModel": config.model, "summaryEffort": config.effort,
                         "reason": reason, "turnId": turn["turnId"],
-                        "modelRequestCount": job["modelRequestCount"], "sourceCharacters": len(source),
+                        "modelRequestCount": job["modelRequestCount"],
+                        "sourceCharacters": len(planner.source),
                         "sourceTextDigest": planner.source_digest, **projection},
                     _active_turn_id=turn["turnId"], _on_committed=lambda: job.update(status="completed"))
             self._emit_compaction_terminal(job, "context/compactionCompleted")
@@ -3344,6 +3376,10 @@ class ApplicationService:
                 with self.runtimes.lock:
                     owned()
                 return replacement  # Post-commit observer failures cannot undo the new projection.
+            if (not required and job is not None and job["status"] == "failed"
+                    and not (isinstance(exc, ContextCompactionFailed)
+                             and exc.code == "COMPACTION_OWNER_CHANGED")):
+                return None
             code = exc.code if isinstance(exc, (ContextCompactionFailed, _CompactionFailure)) else "COMPACTION_FAILED"
             raise ContextCompactionFailed(code, runner.safe_error(exc)) from None
         finally:

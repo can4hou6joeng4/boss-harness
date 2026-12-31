@@ -32,9 +32,11 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 import boss_harness.session as session_module  # noqa: E402
 
 from boss_harness.application import ApplicationService, _CompactionFailure  # noqa: E402
+from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed  # noqa: E402
 from boss_harness.models.capabilities import ModelCapabilities, ModelCatalog  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
-from boss_harness.models.types import AssistantMessage, StreamEvent, TextBlock, Usage  # noqa: E402
+from boss_harness.models.types import (AssistantMessage, ModelRequest, StreamEvent, TextBlock,
+                                      Usage)  # noqa: E402
 from boss_harness.rpc import JsonRpcServer, RpcError  # noqa: E402
 from boss_harness.session import Entry  # noqa: E402
 
@@ -75,6 +77,9 @@ COMPACT_GUARD = (
 COMPACT_RUN = (
     "                external_messages = self._external_context_messages(",
     "                    messages=tuple((*external_messages, *compacted_messages)),",
+    "                if projection:",
+    "                    projection = {**projection,",
+    '                                  "summaryProjectionCharactersAfter": len(planner.source)}',
 )
 COMPACT_PLAN = (
     "        with self.runtimes.lock:",
@@ -145,6 +150,8 @@ STREAM = (
     "if isinstance(event.message, AssistantMessage):",
     "assistant = AssistantMessage(",
     'blocks=(), stop_reason="error", usage=event.message.usage)',
+    "if summary_is_truncated(assistant.stop_reason):",
+    'raise _CompactionFailure("COMPACTION_SUMMARY_TRUNCATED",',
     '        if assistant.stop_reason != "stop":',
     "        if tool_event or assistant.tool_calls():",
     "        summary = assistant.text().strip()",
@@ -169,6 +176,26 @@ SUMMARY_TEXT = (
     "## Decisions\nNone\n\n"
     "## Context\nNone"
 )
+GENERATE_COMPACTION = (
+    "for removal_percent in SUMMARY_REMOVAL_PERCENTAGES:",
+    "pruned_source = prune_summary_source(source, removal_percent)",
+    'job["totalCharacters"] = len(planner.source)',
+    'job["processedCharacters"] = 0',
+    'job["modelRequestCount"] = request_count',
+    'if exc.code == "COMPACTION_SUMMARY_TRUNCATED":',
+    'raise _CompactionFailure("COMPACTION_SUMMARY_TRUNCATED", message,',
+)
+PREPARE_TURN = (
+    'required=not budget["withinBudget"],',
+)
+AUTO_COMPACT = (
+    "if projection:",
+    "projection = {**projection,",
+    '"sourceCharacters": len(planner.source),',
+    'if (not required and job is not None and job["status"] == "failed"',
+    "return None",
+)
+
 WORKER_TIMEOUT_SECONDS = 10.0
 PLAN_KEYS = {"threadId", "throughTurnId", "sourceItemIds", "digestVersion", "sourceDigest",
              "sourceItemCount", "firstItemId", "lastItemId", "selection", "keepRecentTokens",
@@ -210,6 +237,9 @@ def _check_structures() -> int:
                ("on_context_compact_start", COMPACT_START), ("on_context_compact_abort", COMPACT_ABORT),
                ("on_context_compact_read", COMPACT_READ), ("_compaction_plan", COMPACT_GUARD),
                ("_run_compaction", COMPACT_RUN + RUN_COMPACTION),
+               ("_generate_compaction", GENERATE_COMPACTION),
+               ("_prepare_turn_request", PREPARE_TURN),
+               ("_compact_during_turn", AUTO_COMPACT),
                ("_compaction_material", COMPACTION_MATERIAL), ("_stream_compaction", STREAM))
     for name, fragments in methods:
         body = _method(tree, source, name)
@@ -384,8 +414,10 @@ def _job_checks() -> int:
 class _SummaryProvider:
     """只发布一条 done 事件的最小 provider；不访问网络。"""
 
-    def __init__(self, text: str, stop_reason: str = "stop") -> None:
-        self.message = AssistantMessage(blocks=(TextBlock(text=text),), stop_reason=stop_reason)
+    def __init__(self, text: str, stop_reason: str = "stop",
+                 usage: Usage | None = None) -> None:
+        self.message = AssistantMessage(blocks=(TextBlock(text=text),), stop_reason=stop_reason,
+                                        usage=usage)
 
     def stream(self, request):
         return iter((StreamEvent(type="done", message=self.message),))
@@ -412,6 +444,20 @@ class _RecordingSummaryProvider(_SummaryProvider):
         return super().stream(request)
 
 
+class _ScriptedSummaryProvider:
+    """按顺序回放摘要响应并记录请求；末条结果会重复用于剩余请求。"""
+
+    def __init__(self, outcomes: list[tuple[str, str, Usage | None]]) -> None:
+        self.outcomes = outcomes
+        self.requests = []
+
+    def stream(self, request):
+        self.requests.append(request)
+        text, stop_reason, usage = self.outcomes[min(len(self.requests) - 1, len(self.outcomes) - 1)]
+        return iter((StreamEvent(type="done", message=AssistantMessage(
+            blocks=(TextBlock(text=text),), stop_reason=stop_reason, usage=usage)),))
+
+
 def _start_and_wait(service: ApplicationService, thread_id: str, through_turn_id: str = "turn-1"):
     job_id = service.on_context_compact_start(
         {"threadId": thread_id, "throughTurnId": through_turn_id})["jobId"]
@@ -421,10 +467,12 @@ def _start_and_wait(service: ApplicationService, thread_id: str, through_turn_id
     return job_id, worker.is_alive(), status
 
 
-def _stream_call(text: str, *, limit: int = 32_000, stop_reason: str = "stop") -> AssistantMessage:
+def _stream_call(text: str, *, limit: int = 32_000, stop_reason: str = "stop",
+                 usage: Usage | None = None) -> AssistantMessage:
     # _stream_compaction 不读取实例状态：用占位 self 直接驱动真实校验路径。
     return ApplicationService._stream_compaction(
-        object(), _SummaryProvider(text, stop_reason), None, threading.Event(), character_limit=limit)
+        object(), _SummaryProvider(text, stop_reason, usage), None, threading.Event(),
+        character_limit=limit)
 
 
 def _stream_error_call(message: AssistantMessage | None) -> _CompactionFailure:
@@ -462,8 +510,19 @@ def _stream_checks() -> int:
                                       "COMPACTION_SUMMARY_DEGENERATE", "低于下限拒绝")
     checked += _expect_stream_failure(lambda: _stream_call("abcdefghijk", limit=10),
                                       "COMPACTION_TOO_LARGE", "超长拒绝")
-    checked += _expect_stream_failure(lambda: _stream_call("用户已确认岗位。", stop_reason="length"),
-                                      "COMPACTION_INVALID_STOP_REASON", "非正常停止拒绝")
+    truncated_usage = Usage(input=120, output=64, cache_read=7)
+    try:
+        _stream_call("用户已确认岗位。", stop_reason="length", usage=truncated_usage)
+    except _CompactionFailure as error:
+        checked += _expect_value(
+            (error.code, error.assistant.stop_reason, error.assistant.text(),
+             error.assistant.usage),
+            ("COMPACTION_SUMMARY_TRUNCATED", "length", "用户已确认岗位。", truncated_usage),
+            "输出上限截断判失败并保留内容与用量")
+    else:
+        raise ValueError("压缩摘要流行为变化 截断判失败：期望 COMPACTION_SUMMARY_TRUNCATED，实际未抛出")
+    checked += _expect_stream_failure(lambda: _stream_call("用户已确认岗位。", stop_reason="tool_use"),
+                                      "COMPACTION_INVALID_STOP_REASON", "其他非正常停止拒绝")
     usage_error = _stream_error_call(AssistantMessage(
         blocks=(TextBlock(text="不应提交"),), stop_reason="error",
         usage=Usage(input=100, output=20, cache_read=3, cache_write=4)))
@@ -575,7 +634,7 @@ def _manual_context_checks() -> int:
             service.context.prepare = capture_prepare
             service._generate_compaction = lambda job, source: (
                 "用户询问并在后续回合继续。",
-                SimpleNamespace(source_digest=plan["sourceDigest"], character_limit=32_000))
+                SimpleNamespace(source="材料", source_digest=plan["sourceDigest"], character_limit=32_000))
             service._compaction_failed = lambda job, code, exc: (
                 _ for _ in ()).throw(ValueError(f"手动压缩失败 {code}：{exc}"))
             job = {
@@ -998,6 +1057,188 @@ def _end_to_end_checks() -> int:
     return checked
 
 
+def _truncation_checks() -> int:
+    summary = SUMMARY_TEXT
+    checked = 0
+    for label, outcomes, expected in (
+        ("截断后删减重试成功",
+         [("部分摘要", "length", Usage(input=200, output=64, cache_read=3)),
+          (summary, "stop", Usage(input=150, output=20, cache_read=2))],
+         ("completed", None)),
+        ("五档删减耗尽",
+         [("部分摘要", "length", Usage(input=100, output=50))],
+         ("failed", "COMPACTION_SUMMARY_TRUNCATED")),
+    ):
+        with TemporaryDirectory() as directory, _clean_environment():
+            workspace = _Workspace(directory)
+            providers: list[_ScriptedSummaryProvider] = []
+
+            def factory(config, outcomes=outcomes):
+                provider = _ScriptedSummaryProvider(outcomes)
+                providers.append(provider)
+                return provider
+
+            with patch("boss_harness.application.has_anthropic_credential", return_value=False):
+                service = workspace.service(
+                    config=ModelConfig(provider="openai", model="summary-demo"),
+                    provider_factory=factory)
+            try:
+                thread_id = service.on_thread_start({})["thread"]["id"]
+                service.sessions.record_turn(thread_id, "turn-1", "completed")
+                service.sessions.append(thread_id, Entry(type="item", payload={
+                    "kind": "toolCall", "toolName": "boss_job_search",
+                    "status": "failed", "executionState": "failed", "turnId": "turn-1",
+                    "errorCode": "UPSTREAM_ERROR",
+                    "result": {"ok": False, "error": {"message": "原始错误保留"}}}))
+                service.sessions.append(thread_id, Entry(type="item", payload={
+                    "kind": "toolCall", "toolName": "boss_job_search",
+                    "status": "completed", "executionState": "completed", "turnId": "turn-1",
+                    "result": {"ok": True, "data": "旧工具结果" * 500},
+                    "modelResult": "旧模型结果" * 100, "resultSummary": "旧摘要"}))
+                service.sessions.record_turn(thread_id, "turn-2", "completed")
+                service.sessions.append(thread_id, Entry(type="item", payload={
+                    "kind": "userMessage", "text": "最近消息保留", "turnId": "turn-2"}))
+                before = json.dumps(service.sessions.read_items(thread_id),
+                                    ensure_ascii=False, sort_keys=True)
+                job_id, alive, status = _start_and_wait(service, thread_id)
+                entries = service.sessions.read_entries(thread_id)
+                after = json.dumps(service.sessions.read_items(thread_id),
+                                   ensure_ascii=False, sort_keys=True)
+                checkpoints = [entry for entry in entries
+                               if entry.get("type") == "context_checkpoint"]
+                usage_rows = [entry["payload"] for entry in entries
+                              if entry.get("type") == "context_summary_usage"]
+                requests = providers[0].requests if providers else []
+                checked += _expect_value(
+                    (alive, status.get("status"), status.get("code"),
+                     after == before, before.find("最近消息保留") >= 0,
+                     len(checkpoints)),
+                    (False, expected[0], expected[1], True, True,
+                     0 if expected[1] else 1),
+                    f"{label} 状态与原历史")
+                if expected[1]:
+                    checked += _expect_value(
+                        (len(requests), status.get("modelRequestCount"), len(usage_rows),
+                         all(row.get("rejectedCode") == "COMPACTION_SUMMARY_TRUNCATED"
+                             and row.get("stopReason") == "length" for row in usage_rows),
+                         "0%、10%、20%、50%、100%" in status.get("message", ""),
+                         "未写入检查点" in status.get("message", ""),
+                         "新建会话" in status.get("message", "")),
+                        (5, 5, 5, True, True, True, True),
+                        f"{label} 五档请求与错误提示")
+                    continue
+                first_payload = json.loads(requests[0].messages[0].text) if requests else {}
+                second_payload = json.loads(requests[1].messages[0].text) if len(requests) > 1 else {}
+                first_source = first_payload.get("sourceFragment", "")
+                second_source = second_payload.get("sourceFragment", "")
+                checkpoint = (status.get("result") or {}).get("checkpoint") or {}
+                first_row = usage_rows[0] if usage_rows else {}
+                second_row = usage_rows[1] if len(usage_rows) > 1 else {}
+                checked += _expect_value(
+                    (len(requests), len(usage_rows),
+                     first_row.get("rejectedCode"), first_row.get("stopReason"),
+                     first_row.get("eligible"),
+                     (first_row.get("usage") or {}).get("input"),
+                     (first_row.get("usage") or {}).get("output"),
+                     second_row.get("rejectedCode"), second_row.get("stopReason"),
+                     (second_row.get("usage") or {}).get("input"),
+                     (second_row.get("usage") or {}).get("output")),
+                    (2, 2, "COMPACTION_SUMMARY_TRUNCATED", "length", False,
+                     200, 64, None, "stop", 150, 20),
+                    f"{label} 请求与用量记录")
+                checked += _expect_value(
+                    (first_payload.get("sourceCharacters"), second_payload.get("sourceCharacters"),
+                     first_payload.get("sourceCharacters", 0) > second_payload.get("sourceCharacters", 0),
+                     "旧工具结果" in first_source, "旧工具结果" not in second_source,
+                     '"resultPruned":true' in second_source,
+                     "原始错误保留" in first_source, "原始错误保留" in second_source,
+                     checkpoint.get("sourceCharacters"), checkpoint.get("sourceCharacters")
+                     == second_payload.get("sourceCharacters"),
+                     isinstance(checkpoint.get("sourceTextDigest"), str)
+                     and len(checkpoint.get("sourceTextDigest")) == 64),
+                    (len(first_source), len(second_source), True, True, True, True,
+                     True, True, len(second_source), True, True),
+                    f"{label} 删减来源与原始错误保留")
+            finally:
+                service.close()
+    return checked
+
+
+def _auto_compaction_checks() -> int:
+    checked = 0
+    for required, reason, expected_error in ((False, "threshold", None),
+                                             (True, "overflow", "COMPACTION_SUMMARY_TRUNCATED")):
+        with TemporaryDirectory() as directory, _clean_environment():
+            workspace = _Workspace(directory)
+            with patch("boss_harness.application.has_anthropic_credential", return_value=False):
+                service = workspace.service(
+                    config=ModelConfig(provider="openai", model="summary-demo"),
+                    provider_factory=lambda config: SimpleNamespace())
+            try:
+                thread_id = service.on_thread_start({})["thread"]["id"]
+                service.sessions.record_turn(thread_id, "turn-1", "completed")
+                service.sessions.append(thread_id, Entry(type="item", payload={
+                    "kind": "userMessage", "text": "历史消息保留", "turnId": "turn-1"}))
+                before = json.dumps(service.sessions.read_items(thread_id),
+                                    ensure_ascii=False, sort_keys=True)
+                plan = {"throughTurnId": "turn-1", "sourceDigest": "a" * 64,
+                        "retainedItemCount": 0, "firstKeptItemId": None,
+                        "estimatedRetainedTokens": 0}
+                service.context.compaction_plan = lambda *args, **kwargs: dict(plan)
+                service._compaction_material = lambda *args, **kwargs: (dict(plan), "材料", {})
+                compacted: list = []
+                service.context.compact = lambda *args, **kwargs: compacted.append((args, kwargs))
+
+                def fail_generate(job, source, **kwargs):
+                    raise _CompactionFailure(
+                        "COMPACTION_SUMMARY_TRUNCATED", "摘要截断测试",
+                        assistant=AssistantMessage(blocks=(TextBlock(text="部分摘要"),),
+                                                   stop_reason="length", usage=Usage(input=11, output=7)))
+
+                service._generate_compaction = fail_generate
+                config = ModelConfig(provider="openai", model="summary-demo")
+                runner = SimpleNamespace(
+                    config=config, provider=object(), external_messages=(),
+                    preparing_request_index=0, context_abort=None,
+                    safe_error=lambda error: str(error))
+                turn = {"threadId": thread_id, "turnId": "turn-2", "runner": runner,
+                        "compactionPolicy": CompactionPolicy(
+                            enabled=True, trigger_percent=80, keep_recent_tokens=1),
+                        "cancel": threading.Event(), "worker": threading.current_thread()}
+                service.runtimes.active[thread_id] = turn
+                workspace.take()
+                request = ModelRequest(model="summary-demo", system="系统", messages=(),
+                                       max_tokens=100)
+                if required:
+                    try:
+                        service._compact_during_turn(turn, request, reason, required=True)
+                    except ContextCompactionFailed as error:
+                        checked += _expect_value((error.code, str(error)),
+                                                 (expected_error, "摘要截断测试"),
+                                                 "必须压缩失败返回可操作错误码")
+                    else:
+                        raise ValueError("自动压缩行为变化 必须压缩失败：期望 ContextCompactionFailed，实际未抛出")
+                else:
+                    result = service._compact_during_turn(turn, request, reason, required=False)
+                    checked += _expect_value(result, None, "非必须压缩失败可跳过")
+                events = workspace.take()
+                failed = [event.get("params", {}) for event in events
+                          if event.get("method") == "context/compactionFailed"]
+                checked += _expect_value(
+                    (len(failed), (failed[0].get("status"), failed[0].get("code"))
+                     if failed else None,
+                     failed[0].get("message") if failed else None, compacted,
+                     json.dumps(service.sessions.read_items(thread_id),
+                                ensure_ascii=False, sort_keys=True) == before,
+                     service.runtimes.active.get(thread_id) is turn),
+                    (1, ("failed", "COMPACTION_SUMMARY_TRUNCATED"), "摘要截断测试", [], True, True),
+                    f"自动压缩 {reason} 失败可见且不写检查点")
+            finally:
+                service.runtimes.active.pop(thread_id, None)
+                service.close()
+    return checked
+
+
 def _worker_checks() -> int:
     return sum(_worker_case(fault) for fault in ("normal", "fsync", "index", "uncertain"))
 
@@ -1014,8 +1255,8 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 def main() -> int:
     structures = _check_structures()
     behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks(),
-                     _stream_checks(), _manual_context_checks(), _end_to_end_checks(),
-                     _worker_checks()))
+                     _stream_checks(), _truncation_checks(), _auto_compaction_checks(),
+                     _manual_context_checks(), _end_to_end_checks(), _worker_checks()))
     _check_documentation(structures, behaviors)
     print(f"上下文压缩入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0
