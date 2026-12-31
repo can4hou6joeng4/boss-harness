@@ -261,6 +261,12 @@ rc.394（Issue #2913）在同一组清理上补齐两处：删除前发出的队
 
 适配约定：`skills/list`、`skills/read`、`skills/create` 与 `skills/write` 共用的技能投影中，名称最多 200 字符、描述最多 500 字符，超长部分截断并分别标记 `nameTruncated` / `descriptionTruncated`；`skills/read.content` 仍返回完整正文，技能注入内容不变。`skills/list` 增加单页响应预算检查，超预算时返回既有 `RESPONSE_TOO_LARGE`，不再依赖协议帧上限拒绝。不新增 RPC，协议与内核仍为 `0.2.0`。
 
+## Agent Skills frontmatter 可移植字段（Issue #5569）
+
+参考 [Agent Skills 规范](https://agentskills.io/specification) 的 frontmatter 可移植字段与 [Claude Code skills](https://code.claude.com/docs/en/skills) 的数据字段说明，只借用 `license` / `compatibility` / `metadata` / `allowed-tools` 的元数据形态与 YAML 块标量写法，不引入 `context: fork`、动态 shell 注入或技能脚本执行。
+
+适配差异：`SkillCatalog._fields` 按白名单解析上述字段并忽略未知字段，`description` 支持 `|` / `>` 块标量及 `-` / `+` 尾换行修饰，`metadata` 支持字符串键值映射；`name` 含控制字符或双向文本控制符时回退目录名；`allowed-tools` 只投影为 `allowedTools` 数据，不改变工具允许清单、逐次审批或只读限制。描述投影上限保留 500 字符（比规范的 1024 更严）以维持既有响应预算；`metadata` 只接受字符串值。旧单行 `name` / `description` 写法无需迁移，协议与内核仍为 `0.2.0`。
+
 ## 会话标题的长度边界（Issue #1392）
 
 固定核对 Pi MIT 提交 `b4899f59ef0fba6507c2e619fd804dcde51920ba` 的 `packages/coding-agent/docs/sessions.md`（Continue or switch sessions、Session Format）与 `packages/coding-agent/src/core/session-manager.ts`（会话头字段、`SessionInfoEntry.name`）：所读会话头只有 `type`、`version`、`id`、`timestamp`、`cwd` 与可选 `parentSession`；标题类字段没有与本项目相同的 500 字符上限约定。本轮独立补齐本仓库由新建、重命名与分支标题共用的既有上限，不推断上游存在同类缺陷，不复制代码、不引入依赖。
