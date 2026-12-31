@@ -162,7 +162,13 @@ RUN_COMPACTION = (
     "        except Exception as exc:",
     '            self._compaction_failed(job, "COMPACTION_FAILED", exc)',
 )
-SUMMARY_TEXT = "用户已确认岗位，等待候选人回复。"
+SUMMARY_TEXT = (
+    "## Active work\n"
+    "用户已确认岗位，等待候选人回复。\n\n"
+    "## Constraints\nNone\n\n"
+    "## Decisions\nNone\n\n"
+    "## Context\nNone"
+)
 WORKER_TIMEOUT_SECONDS = 10.0
 PLAN_KEYS = {"threadId", "throughTurnId", "sourceItemIds", "digestVersion", "sourceDigest",
              "sourceItemCount", "firstItemId", "lastItemId", "selection", "keepRecentTokens",
