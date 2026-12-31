@@ -42,10 +42,35 @@
 
 .composer-cpui-menu > button:hover { background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent); }
 .composer-cpui-menu > button:focus-visible { background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent); }
+.composer-cpui-menu > button.is-active { background: color-mix(in srgb, var(--cpui-foreground) 12%, transparent); }
 .composer-cpui-menu > button:disabled { opacity: .48; cursor: default; }
 .composer-cpui-menu > button:disabled:hover { background: transparent; }
 .composer-cpui-menu > button > svg { flex: 0 0 auto; }
 .composer-cpui-menu > button > span:not(.menu-shortcut):not(.composer-menu-badge):not(.composer-model-monogram) { min-width: 0; }
+
+.composer-cpui-menu .composer-model-options > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: var(--cpui-space-2);
+  min-height: 38px;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-foreground);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.composer-cpui-menu .composer-model-options > button:hover { background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent); }
+.composer-cpui-menu .composer-model-options > button:focus-visible { background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent); }
+.composer-cpui-menu .composer-model-options > button.is-active { background: color-mix(in srgb, var(--cpui-foreground) 12%, transparent); }
+.composer-cpui-menu .composer-model-options > button:disabled { opacity: .48; cursor: default; }
+.composer-cpui-menu .composer-model-options > button:disabled:hover { background: transparent; }
+.composer-cpui-menu .composer-model-options > button > svg { flex: 0 0 auto; }
+.composer-cpui-menu .composer-model-options > button > span:not(.menu-shortcut):not(.composer-menu-badge):not(.composer-model-monogram) { min-width: 0; }
 
 .composer-cpui-menu small { display: block; margin-top: var(--cpui-space-1); color: var(--cpui-muted); line-height: 1.5; font-size: 10px; font-weight: 400; }
 .composer-cpui-menu .composer-menu-footer { margin: var(--cpui-space-1) var(--cpui-space-1) 0; padding: var(--cpui-space-2) var(--cpui-space-1) var(--cpui-space-1); border-top: 1px solid var(--cpui-border); color: var(--cpui-muted); font-size: 10px; line-height: 1.6; }
@@ -74,4 +99,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .composer-cpui-menu > button { transition-duration: 0.01ms; }
+  .composer-cpui-menu .composer-model-options > button { transition-duration: 0.01ms; }
 }

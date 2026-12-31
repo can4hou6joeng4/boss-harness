@@ -28,10 +28,19 @@ ALLOWED_SELECTORS = frozenset(
         ".composer-cpui-menu > button",
         ".composer-cpui-menu > button:hover",
         ".composer-cpui-menu > button:focus-visible",
+        ".composer-cpui-menu > button.is-active",
         ".composer-cpui-menu > button:disabled",
         ".composer-cpui-menu > button:disabled:hover",
         ".composer-cpui-menu > button > svg",
         ".composer-cpui-menu > button > span:not(.menu-shortcut):not(.composer-menu-badge):not(.composer-model-monogram)",
+        ".composer-cpui-menu .composer-model-options > button",
+        ".composer-cpui-menu .composer-model-options > button:hover",
+        ".composer-cpui-menu .composer-model-options > button:focus-visible",
+        ".composer-cpui-menu .composer-model-options > button.is-active",
+        ".composer-cpui-menu .composer-model-options > button:disabled",
+        ".composer-cpui-menu .composer-model-options > button:disabled:hover",
+        ".composer-cpui-menu .composer-model-options > button > svg",
+        ".composer-cpui-menu .composer-model-options > button > span:not(.menu-shortcut):not(.composer-menu-badge):not(.composer-model-monogram)",
         ".composer-cpui-menu small",
         ".composer-cpui-menu .composer-menu-footer",
         ".composer-cpui-menu .composer-menu-badge",
@@ -210,6 +219,11 @@ def main() -> int:
     structural += expect(not any(pattern.search(menu_component) for pattern in RUNTIME), "组件引入未登记 runtime 能力")
     structural += expect(not any(f".ui-popover.composer-action-menu" in legacy_text for legacy_text in (legacy,)), "旧 portal selector 残留")
     structural += expect(not LEGACY.exists(), "composer-menus.css 旧文件仍存在")
+    structural += expect(
+        ".composer-cpui-menu > button.is-active" in style
+        and ".composer-cpui-menu .composer-model-options > button.is-active" in style,
+        "键盘活动项样式缺失",
+    )
 
     behavior += expect(menu_component.count('role="menuitemcheckbox"') == 1, "技能 checkbox 菜单项契约改变")
     behavior += expect(menu_component.count('role="menuitemradio"') >= 7, "radio 菜单项契约缺失")
@@ -221,6 +235,27 @@ def main() -> int:
     behavior += expect("model.provider.slice(0, 1)" in model_control and "composer-model-monogram" in model_control, "模型 monogram 契约缺失")
     behavior += expect("composer-menu-badge" in menu_component and "composer-menu-footer" in menu_component, "菜单提示和 badge 契约缺失")
     behavior += expect("focusComposer()" in model_control and 'setModelQuery("")' in model_control and 'setSkillQuery("")' not in model_control, "焦点回退或搜索清除契约缺失")
+    behavior += expect(
+        component.count('aria-activedescendant={activeSkill ? `${skillListId}-option-${activeSkillIndex}` : undefined}') == 1
+        and model_control.count('aria-activedescendant={activeModel ? `${modelListId}-option-${activeModelIndex}` : undefined}') == 1,
+        "搜索框 aria-activedescendant 缺失",
+    )
+    behavior += expect(
+        component.count('className={active ? "is-active" : undefined}') == 1
+        and model_control.count('className={active ? "is-active" : undefined}') == 1,
+        "搜索活动项可见选中态缺失",
+    )
+    behavior += expect(
+        "options[0]" not in component and "selectableModels[0]" not in model_control
+        and 'activeSkillIndex}`)?.click()' in component
+        and "selectModel(activeModel.provider, activeModel.id)" in model_control,
+        "Enter 未触发当前活动项",
+    )
+    behavior += expect(
+        component.count("setSkillActiveIndex(0)") >= 3
+        and model_control.count("setModelActiveIndex(0)") >= 3,
+        "筛选变化或重新打开时活动项未重置",
+    )
 
     mutations = (
         (style + "\n.composer-cpui-menu, body { color: var(--cpui-foreground); }", "未登记 selector"),

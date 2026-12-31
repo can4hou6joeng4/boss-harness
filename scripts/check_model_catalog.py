@@ -62,7 +62,7 @@ CATALOG_FRAGMENTS = (
 COMPOSER_FRAGMENTS = (
     'import { modelMenuHints, selectableModelOf } from "../data/modelCatalog";',
     "const selectableModels = selectableModelOf(filteredModels, activeModelProvider, activeModelId, preview);",
-    'if (event.key === "Enter" && onSelectModel && selectableModels[0] && !modelPending)',
+    'if (event.key === "Enter" && onSelectModel && activeModel && !modelPending)',
     "if (!preview && provider === activeModelProvider && id === activeModelId) return;",
 )
 
