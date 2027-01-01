@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 mod capability;
 mod compact_plan;
+mod compaction_job;
 mod composer;
 mod composer_skills;
 mod context_edit;
@@ -68,6 +69,10 @@ use capability::{
 use compact_plan::{
     COMPACT_PLAN_BUSY, COMPACT_PLAN_UNSUPPORTED, CompactionPlan, accepts_compact_plan,
     compact_plan_error_text, compact_plan_params, parse_compact_plan,
+};
+use compaction_job::{
+    COMPACTION_JOB_BUSY, COMPACTION_JOB_INVALID_ID, CompactionJob, accepts_compaction_job,
+    compaction_job_error_text, compaction_job_read_params, parse_compaction_job, valid_job_id,
 };
 use composer::{
     TurnStartErrorKind, classify_turn_interrupt_error, classify_turn_start_error,
@@ -227,6 +232,7 @@ enum WorkbenchView {
     Usage,
     Export,
     TaskCheck,
+    CompactionJob,
     Skills,
     Search,
 }
@@ -507,6 +513,14 @@ enum ApprovalState {
 }
 
 #[derive(Clone, Debug)]
+enum CompactionJobState {
+    Idle,
+    Loading,
+    Loaded(CompactionJob),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
 enum TaskCheckState {
     Idle,
     Loading,
@@ -782,6 +796,12 @@ enum WorkerCommand {
         request: ExportRequest,
         request_id: u64,
     },
+    ReadCompactionJob {
+        generation: u64,
+        thread_id: String,
+        job_id: String,
+        request_id: u64,
+    },
     ReadTaskCheck {
         generation: u64,
         thread_id: String,
@@ -1022,6 +1042,13 @@ enum UiEvent {
         request: ExportRequest,
         request_id: u64,
         result: Result<ExportPreview, RpcError>,
+    },
+    CompactionJobRead {
+        generation: u64,
+        thread_id: String,
+        job_id: String,
+        request_id: u64,
+        result: Result<CompactionJob, String>,
     },
     TaskCheckRead {
         generation: u64,
@@ -2071,6 +2098,17 @@ impl HarnessProcess {
         )?;
         parse_export_response(&response, thread_id, request)
             .map_err(|message| RpcError::message(message.as_str()))
+    }
+
+    fn read_compaction_job(&mut self, job_id: &str) -> Result<CompactionJob, String> {
+        let response = self
+            .request_with_error(
+                "context/compact/read",
+                compaction_job_read_params(job_id),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| compaction_job_error_text(&error).to_owned())?;
+        parse_compaction_job(&response, job_id)
     }
 
     fn read_task_check(
@@ -4453,6 +4491,29 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         generation,
                         thread_id,
                         request,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadCompactionJob {
+                generation: requested,
+                thread_id,
+                job_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| "Harness 宿主不可用".to_owned())
+                        .and_then(|child| child.read_compaction_job(&job_id));
+                    let _ = events.send(UiEvent::CompactionJobRead {
+                        generation,
+                        thread_id,
+                        job_id,
                         request_id,
                         result,
                     });
@@ -7160,6 +7221,9 @@ struct NativeApp {
     export_confirmed_tools: bool,
     export_state: ExportState,
     export_request_id: u64,
+    compaction_job_id: String,
+    compaction_job_state: CompactionJobState,
+    compaction_job_request_id: u64,
     task_check_kind: TaskKind,
     task_check_id: String,
     task_check_state: TaskCheckState,
@@ -7312,6 +7376,9 @@ impl NativeApp {
             export_confirmed_tools: false,
             export_state: ExportState::Idle,
             export_request_id: 0,
+            compaction_job_id: String::new(),
+            compaction_job_state: CompactionJobState::Idle,
+            compaction_job_request_id: 0,
             task_check_kind: TaskKind::Turn,
             task_check_id: String::new(),
             task_check_state: TaskCheckState::Idle,
@@ -7356,6 +7423,11 @@ impl NativeApp {
         }
     }
 
+    fn reset_compaction_job(&mut self) {
+        self.compaction_job_request_id = self.compaction_job_request_id.wrapping_add(1);
+        self.compaction_job_state = CompactionJobState::Idle;
+    }
+
     fn reset_task_check(&mut self) {
         self.task_check_request_id = self.task_check_request_id.wrapping_add(1);
         self.task_check_state = TaskCheckState::Idle;
@@ -7392,6 +7464,7 @@ impl NativeApp {
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.reset_usage();
         self.reset_export();
+        self.reset_compaction_job();
         self.reset_task_check();
         self.reset_branch_summary();
         self.reset_instructions();
@@ -7453,6 +7526,7 @@ impl NativeApp {
         self.reset_reasoning();
         self.reset_usage();
         self.reset_export();
+        self.reset_compaction_job();
         self.reset_task_check();
         self.reset_branch_summary();
         self.reset_instructions();
@@ -7765,6 +7839,7 @@ impl App for NativeApp {
                         self.reset_branch_summary();
                         self.session_branch_summary_read = false;
                         self.reset_export();
+                        self.reset_compaction_job();
                         self.reset_task_check();
                         self.thread_export = false;
                     }
@@ -9118,6 +9193,34 @@ impl App for NativeApp {
                         Err(error) => ExportState::Failed(export_error_text(&error).to_owned()),
                     };
                 }
+                UiEvent::CompactionJobRead {
+                    generation,
+                    thread_id,
+                    job_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_compaction_job(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.compaction_job_request_id,
+                        Some(&thread_id),
+                        self.selected_thread.as_deref(),
+                    ) || self.compaction_job_id != job_id
+                    {
+                        continue;
+                    }
+                    self.compaction_job_state = match result {
+                        Ok(job) if job.thread_id == thread_id && job.job_id == job_id => {
+                            CompactionJobState::Loaded(job)
+                        }
+                        Ok(_) => CompactionJobState::Failed(
+                            compaction_job::COMPACTION_JOB_INVALID.to_owned(),
+                        ),
+                        Err(message) => CompactionJobState::Failed(message),
+                    };
+                }
                 UiEvent::TaskCheckRead {
                     generation,
                     thread_id,
@@ -9554,6 +9657,7 @@ impl App for NativeApp {
         let mut refresh_usage = false;
         let mut refresh_export = false;
         let mut task_check_submit = false;
+        let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
         let mut branch_summary_open = self.branch_summary_entry.is_some();
@@ -9692,6 +9796,7 @@ impl App for NativeApp {
                             (WorkbenchView::Usage, "用量"),
                             (WorkbenchView::Export, "导出预览"),
                             (WorkbenchView::TaskCheck, "任务核对"),
+                            (WorkbenchView::CompactionJob, "摘要任务"),
                             (WorkbenchView::Skills, "技能目录"),
                             (WorkbenchView::Search, "会话搜索"),
                         ];
@@ -9852,6 +9957,14 @@ impl App for NativeApp {
                                     &mut self.export_include_tools,
                                     &mut self.export_confirmed_tools,
                                     &mut refresh_export,
+                                );
+                            }
+                            WorkbenchView::CompactionJob => {
+                                compaction_job_submit = render_compaction_job_panel(
+                                    ui,
+                                    self.selected_thread.as_deref(),
+                                    &mut self.compaction_job_id,
+                                    &self.compaction_job_state,
                                 );
                             }
                             WorkbenchView::TaskCheck => {
@@ -10892,6 +11005,30 @@ impl App for NativeApp {
                         .is_err()
                     {
                         self.export_state = ExportState::Failed(EXPORT_UNSUPPORTED.to_owned());
+                    }
+                }
+            }
+        }
+        if compaction_job_submit && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                if !valid_job_id(&self.compaction_job_id) {
+                    self.compaction_job_state =
+                        CompactionJobState::Failed(COMPACTION_JOB_INVALID_ID.to_owned());
+                } else {
+                    self.compaction_job_request_id = self.compaction_job_request_id.wrapping_add(1);
+                    self.compaction_job_state = CompactionJobState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadCompactionJob {
+                            generation: self.generation,
+                            thread_id,
+                            job_id: self.compaction_job_id.clone(),
+                            request_id: self.compaction_job_request_id,
+                        })
+                        .is_err()
+                    {
+                        self.compaction_job_state =
+                            CompactionJobState::Failed(COMPACTION_JOB_BUSY.to_owned());
                     }
                 }
             }
@@ -12854,6 +12991,141 @@ fn task_check_phase_status_label(status: &str) -> &'static str {
         "error" => "已失败",
         _ => "未知",
     }
+}
+
+fn render_compaction_job_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    job_id: &mut String,
+    state: &CompactionJobState,
+) -> bool {
+    ui.text("摘要任务（只读，不启动、不取消摘要）");
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后读取摘要任务");
+        return false;
+    }
+    ui.text_input(job_id).placeholder("摘要任务标识");
+    let valid = valid_job_id(job_id);
+    if !job_id.is_empty() && !valid {
+        ui.text("标识需为 1 到 128 个字母、数字、下划线或连字符。");
+    }
+    let busy = matches!(state, CompactionJobState::Loading);
+    let mut submit = false;
+    if ui
+        .button("读取摘要任务")
+        .loading(busy)
+        .disabled(busy || !valid)
+        .clicked()
+        && !busy
+        && valid
+    {
+        submit = true;
+    }
+    match state {
+        CompactionJobState::Idle => {}
+        CompactionJobState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取摘要任务…");
+            });
+        }
+        CompactionJobState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("摘要任务读取失败");
+        }
+        CompactionJobState::Loaded(job) => {
+            let status = match job.status {
+                "running" => "运行中",
+                "completed" => "已完成",
+                "failed" => "失败",
+                "cancelled" => "已取消",
+                other => other,
+            };
+            ui.text(format!(
+                "状态：{} · 截止回合：{}",
+                status,
+                task_check_display(&job.through_turn_id)
+            ));
+            if let Some(reason) = job.reason {
+                let label = match reason {
+                    "threshold" => "达到阈值",
+                    "budget" => "预算",
+                    "overflow" => "溢出",
+                    other => other,
+                };
+                ui.text(format!("触发原因：{label}"));
+            }
+            if let Some(turn_id) = &job.turn_id {
+                ui.text(format!("回合：{}", task_check_display(turn_id)));
+            }
+            if job.summary_model.is_some()
+                || job.summary_provider.is_some()
+                || job.summary_effort.is_some()
+            {
+                ui.text(format!(
+                    "摘要模型：{} · 线路：{} · 档位：{}",
+                    job.summary_model
+                        .as_deref()
+                        .map(task_check_display)
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                    job.summary_provider
+                        .as_deref()
+                        .map(task_check_display)
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                    job.summary_effort
+                        .as_deref()
+                        .map(task_check_display)
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                ));
+            }
+            if job.model_request_count.is_some()
+                || job.processed_characters.is_some()
+                || job.total_characters.is_some()
+            {
+                ui.text(format!(
+                    "模型请求：{} · 字符进度：{}/{}",
+                    job.model_request_count
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                    job.processed_characters
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                    job.total_characters
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                ));
+            }
+            if job.retained_item_count.is_some() || job.estimated_retained_tokens.is_some() {
+                ui.text(format!(
+                    "保留条目：{} · 估算保留 token：{}",
+                    job.retained_item_count
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                    job.estimated_retained_tokens
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "未报告".to_owned()),
+                ));
+            }
+            if let Some(item_id) = &job.first_kept_item_id {
+                ui.text(format!("首条保留项：{}", task_check_display(item_id)));
+            }
+            if job.request_rejected == Some(true) {
+                ui.text("内核标记：摘要请求被拒绝");
+            }
+            if let Some(count) = job.abandoned_turn_count {
+                ui.text(format!("被放弃回合数：{count}"));
+            }
+            if let Some(code) = &job.code {
+                ui.text(format!("失败码：{}", task_check_display(code)));
+            }
+            if let Some(message) = &job.message {
+                ui.alert(task_check_display(message).as_str())
+                    .title("内核说明");
+            }
+        }
+    }
+    submit
 }
 
 fn render_task_check_panel(
