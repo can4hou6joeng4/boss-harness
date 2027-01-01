@@ -31,7 +31,8 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 
 import boss_harness.session as session_module  # noqa: E402
 
-from boss_harness.application import ApplicationService, _CompactionFailure  # noqa: E402
+from boss_harness.application import (ApplicationService, _CompactionCancelled,
+                                      _CompactionFailure)  # noqa: E402
 from boss_harness.compaction import (CompactionPolicy, ContextCompactionFailed,
                                      PrecompactionPolicy)  # noqa: E402
 from boss_harness.models.capabilities import ModelCapabilities, ModelCatalog  # noqa: E402
@@ -162,8 +163,12 @@ STREAM = (
     '            raise _CompactionFailure("COMPACTION_SUMMARY_DEGENERATE",',
     '"摘要模型返回了过短或占位内容，未写入检查点；请重试或改用其他摘要模型",',
 )
+COMPACTION_USAGE = (
+    "assistant: AssistantMessage | None, *, failure_code: str | None = None) -> None:",
+    '"stopReason": assistant.stop_reason if assistant is not None else None, "eligible": False,',
+)
 RUN_COMPACTION = (
-    "        except CheckpointCommittedError as exc:",
+    "        except CheckpointCommittedError as exc",
     "            self._compaction_committed_warning(job, exc)",
     "        except CheckpointCommitUncertain as exc:",
     "            self._compaction_failed(job, exc.code, exc)",
@@ -219,8 +224,12 @@ GENERATE_COMPACTION = (
     'job["totalCharacters"] = len(planner.source)',
     'job["processedCharacters"] = 0',
     'job["modelRequestCount"] = request_count',
+    '        except _CompactionCancelled:',
+    'failure_code="COMPACTION_CANCELLED")',
     'if exc.code == "COMPACTION_SUMMARY_TRUNCATED":',
-    'raise _CompactionFailure("COMPACTION_SUMMARY_TRUNCATED", message,',
+    '                except Exception:',
+    'failure_code="COMPACTION_PROVIDER_ERROR")',
+    'raise _CompactionFailure("COMPACTION_SUMMARY_TRUNCATED", message,'
 )
 PREPARE_TURN = (
     'required=not budget["withinBudget"],',
@@ -274,6 +283,7 @@ def _check_structures() -> int:
                ("on_context_compact_start", COMPACT_START), ("on_context_compact_abort", COMPACT_ABORT),
                ("on_context_compact_read", COMPACT_READ), ("_compaction_plan", COMPACT_GUARD),
                ("_run_compaction", COMPACT_RUN + RUN_COMPACTION),
+               ("_record_compaction_usage", COMPACTION_USAGE),
                ("_generate_compaction", GENERATE_COMPACTION),
                ("_prepare_turn_request", PREPARE_TURN),
                ("_compact_during_turn", AUTO_COMPACT),
@@ -1187,6 +1197,42 @@ def _end_to_end_checks() -> int:
                      usage_view["totals"]["promptTokens"], usage_view["totals"]["outputTokens"]),
                     (1, 1, 0, 100, 20, 3, None, 1, 100, 20),
                     f"摘要错误终态 {label} 计入汇总")
+    for label, failure, expected_status, expected_code, failure_code in (
+        ("取消", _CompactionCancelled, "cancelled", "COMPACTION_CANCELLED", "COMPACTION_CANCELLED"),
+        ("流异常", RuntimeError, "failed", "COMPACTION_FAILED", "COMPACTION_PROVIDER_ERROR"),
+    ):
+        with TemporaryDirectory() as directory, _clean_environment():
+            workspace = _Workspace(directory)
+            with patch("boss_harness.application.has_anthropic_credential", return_value=False):
+                service = workspace.service(
+                    config=ModelConfig(provider="openai", model="summary-demo"),
+                    provider_factory=lambda config: _SummaryProvider(SUMMARY_TEXT))
+            try:
+                thread_id = service.on_thread_start({})["thread"]["id"]
+                service.sessions.record_turn(thread_id, "turn-1", "completed")
+                service.sessions.append(thread_id, Entry(type="item", payload={
+                    "kind": "toolCall", "toolName": "boss_job_search", "status": "completed",
+                    "executionState": "completed", "turnId": "turn-1",
+                    "result": {"ok": True, "data": "待摘要材料"}}))
+                def fail_stream(*args, _failure=failure, **kwargs):
+                    raise _failure("provider stream failed") if _failure is RuntimeError else _failure
+                service._stream_compaction = fail_stream
+                job_id, alive, status = _start_and_wait(service, thread_id)
+                entries = service.sessions.read_entries(thread_id)
+                rows = [entry["payload"] for entry in entries
+                        if entry.get("type") == "context_summary_usage"]
+                row = rows[0] if rows else {}
+                usage_view = service.on_thread_usage_read({"threadId": thread_id})
+                checked += _expect_value(
+                    (alive, status.get("status"), status.get("code"), len(rows),
+                     row.get("jobId") == job_id, row.get("usage"), row.get("stopReason"),
+                     row.get("rejectedCode"), usage_view["summaryTasks"]["requests"],
+                     usage_view["summaryTasks"]["unreportedRequests"]),
+                    (False, expected_status, expected_code, 1, True, None, None,
+                     failure_code, 1, 1),
+                    f"摘要 attempt {label} 失败用量归属")
+            finally:
+                service.close()
     return checked
 
 
