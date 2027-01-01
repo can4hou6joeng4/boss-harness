@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 mod capability;
 mod composer;
+mod context_panel;
 mod queue;
 mod queue_add;
 mod queue_get;
@@ -51,6 +52,10 @@ use composer::{
     classify_turn_interrupt_error, classify_turn_start_error, interrupt_outcome_text,
     next_client_user_message_id, parse_turn_interrupt_response, parse_turn_start_response,
     turn_interrupt_error_text, turn_interrupt_params, turn_start_error_text, turn_start_params,
+};
+use context_panel::{
+    CONTEXT_BUSY, CONTEXT_READ_FAILED, ContextSnapshot, accepts_context_read,
+    context_unavailable_text, parse_context_read,
 };
 use queue::{
     QueueSnapshot, QueueStatus, accepts_queue_event, parse_queue_snapshot,
@@ -160,6 +165,7 @@ enum WorkbenchView {
     History,
     Queue,
     Capabilities,
+    Context,
     Skills,
     Search,
 }
@@ -439,6 +445,18 @@ enum ApprovalState {
     },
 }
 
+#[derive(Clone, Debug)]
+enum ContextState {
+    Idle,
+    Loading,
+    Loaded {
+        snapshot: ContextSnapshot,
+        refreshing: bool,
+        error: Option<String>,
+    },
+    Failed(String),
+}
+
 fn now_unix_seconds() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -587,6 +605,11 @@ enum WorkerCommand {
         request_id: u64,
     },
     ReadCapabilities {
+        request_id: u64,
+    },
+    ReadContext {
+        generation: u64,
+        thread_id: String,
         request_id: u64,
     },
     ReadSkills {
@@ -764,6 +787,12 @@ enum UiEvent {
         request_id: u64,
         config: Result<ConfigSummary, CapabilityRpcError>,
         tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
+    },
+    ContextRead {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<ContextSnapshot, String>,
     },
     Skills {
         generation: u64,
@@ -1610,6 +1639,17 @@ impl HarnessProcess {
             .map_err(capability_request_error)
             .and_then(|response| parse_tools(&response).map_err(CapabilityRpcError::Failed));
         (config, tools)
+    }
+
+    fn read_context(&mut self, thread_id: &str) -> Result<ContextSnapshot, String> {
+        let response = self
+            .request_with_error(
+                "context/read",
+                json!({ "threadId": thread_id }),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| context_unavailable_text(error.code).to_owned())?;
+        parse_context_read(&response, thread_id)
     }
 
     fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
@@ -3654,6 +3694,27 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadContext {
+                generation: requested,
+                thread_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| CONTEXT_READ_FAILED.to_owned())
+                        .and_then(|child| child.read_context(&thread_id));
+                    let _ = events.send(UiEvent::ContextRead {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::UnwatchQueue { request_id } => {
                 if let Some(child) = process.as_mut() {
                     child.watch_queue(None, request_id);
@@ -4448,6 +4509,172 @@ fn render_search_panel(
     None
 }
 
+fn render_context_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    state: &ContextState,
+    refresh: &mut bool,
+) {
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后查看上下文预算");
+        return;
+    }
+    let refreshing = matches!(
+        state,
+        ContextState::Loaded {
+            refreshing: true,
+            ..
+        }
+    );
+    if ui
+        .button("刷新上下文预算")
+        .aria_label("刷新上下文预算")
+        .loading(refreshing)
+        .clicked()
+        && !refreshing
+    {
+        *refresh = true;
+    }
+    match state {
+        ContextState::Idle => {
+            ui.text("读取上下文预算");
+        }
+        ContextState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取上下文预算…");
+            });
+        }
+        ContextState::Failed(message) => {
+            ui.alert(message).danger().title("读取上下文预算失败");
+            if ui.button("重试").aria_label("重试读取上下文预算").clicked() {
+                *refresh = true;
+            }
+        }
+        ContextState::Loaded {
+            snapshot,
+            refreshing,
+            error,
+        } => {
+            if *refreshing {
+                ui.text("正在更新上下文预算…");
+            }
+            if let Some(message) = error {
+                ui.alert(message).danger().title("更新失败，显示上次读取");
+            }
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                render_context_snapshot(ui, snapshot);
+            });
+        }
+    }
+}
+
+fn render_context_snapshot(ui: &mut Ui<'_>, snapshot: &ContextSnapshot) {
+    let source_label = match snapshot.request_source {
+        "active" => "当前回合",
+        "preview" => "预览",
+        _ => "默认",
+    };
+    ui.text(format!("请求来源：{source_label}"));
+    if snapshot.context_window > 0 {
+        ui.progress(snapshot.estimated_input_tokens as f64 / snapshot.context_window as f64);
+    }
+    ui.text(format!(
+        "估算输入：{} / 上下文窗口 {} token",
+        snapshot.estimated_input_tokens, snapshot.context_window
+    ));
+    if snapshot.input_budget < 0 {
+        ui.text(format!(
+            "无可用输入预算（{} token，输出预留 {}）",
+            snapshot.input_budget, snapshot.output_reserve
+        ));
+    } else {
+        ui.text(format!(
+            "输入预算：{} token（输出预留 {}）",
+            snapshot.input_budget, snapshot.output_reserve
+        ));
+    }
+    ui.text(format!(
+        "输出请求：{} / 模型上限 {} token",
+        snapshot.requested_output_tokens, snapshot.model_max_output_tokens
+    ));
+    ui.text(format!("消息数：{}", snapshot.message_count));
+    ui.text(format!(
+        "预算状态：{}",
+        if snapshot.within_budget {
+            "在预算内"
+        } else {
+            "超出预算"
+        }
+    ));
+    ui.text(format!("模型：{} · {}", snapshot.provider, snapshot.model));
+    ui.text(format!(
+        "估算方式：{} · 能力来源：{}",
+        snapshot.estimate_method, snapshot.capability_source
+    ));
+    if snapshot.capacity_is_estimate {
+        ui.text("模型容量为估算值");
+    }
+    ui.text(format!(
+        "用量校准：{}",
+        if snapshot.usage_applied {
+            "已应用"
+        } else {
+            "未应用"
+        }
+    ));
+    if let Some(available) = snapshot.summary_available {
+        ui.text(format!(
+            "摘要线路：{}",
+            if available { "可用" } else { "不可用" }
+        ));
+    }
+    ui.text(format!(
+        "摘要检查点：{}",
+        if snapshot.has_checkpoint {
+            "存在"
+        } else {
+            "无"
+        }
+    ));
+    if let Some(issue) = &snapshot.checkpoint_issue {
+        ui.alert(issue).title("摘要检查点未生效");
+    }
+    ui.text(format!(
+        "用量记录：{}",
+        if snapshot.has_usage { "有" } else { "无" }
+    ));
+    if let Some((visible, total)) = snapshot.branch_summary_issues {
+        ui.text(format!("分支摘要异常：{total} 条（列出 {visible} 条）"));
+    }
+    if let Some(prompt) = &snapshot.system_prompt {
+        match prompt.section_count {
+            Some(count) => {
+                ui.text(format!("系统提示：{} 字节 · {count} 段", prompt.bytes));
+            }
+            None => {
+                ui.text(format!("系统提示：{} 字节", prompt.bytes));
+            }
+        }
+    }
+    if let Some(instructions) = &snapshot.workspace_instructions {
+        let status = match instructions.status {
+            "loaded" => "已加载",
+            "empty" => "为空",
+            "too_large" => "超过上限",
+            _ => "不可读",
+        };
+        let bytes = instructions
+            .bytes
+            .map(|value| format!("{value} 字节"))
+            .unwrap_or_else(|| format!("上限 {} 字节", instructions.limit_bytes));
+        ui.text(format!(
+            "工作区说明：{} · {status} · {bytes}",
+            instructions.path
+        ));
+    }
+}
+
 fn render_capabilities_panel(ui: &mut Ui<'_>, state: &CapabilityState, refresh: &mut bool) {
     let refreshing = matches!(
         state,
@@ -4933,6 +5160,8 @@ struct NativeApp {
     queue_add_request_id: u64,
     capability_state: CapabilityState,
     capability_request_id: u64,
+    context_state: ContextState,
+    context_request_id: u64,
     worker: Option<JoinHandle<()>>,
     stream_drafts: HashMap<String, HashMap<String, StreamDraft>>,
     composer: ComposerState,
@@ -5039,6 +5268,8 @@ impl NativeApp {
             queue_add_request_id: 0,
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
+            context_state: ContextState::Idle,
+            context_request_id: 0,
             worker: Some(worker),
             stream_drafts: HashMap::new(),
             composer: ComposerState::default(),
@@ -5077,6 +5308,7 @@ impl NativeApp {
         self.composer.pending_send = None;
         self.composer.client_user_message_id = None;
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
+        self.context_request_id = self.context_request_id.wrapping_add(1);
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.selected_thread = None;
         self.detail = DetailState::Idle;
@@ -5084,6 +5316,7 @@ impl NativeApp {
         self.approval_state = ApprovalState::Idle;
         self.approval_refresh = false;
         self.capability_state = CapabilityState::Idle;
+        self.context_state = ContextState::Idle;
         self.stream_drafts.clear();
         self.notice_book.clear();
         self.approval_desk.clear();
@@ -5119,6 +5352,8 @@ impl NativeApp {
         self.composer.pending_send = None;
         self.composer.client_user_message_id = None;
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
+        self.context_request_id = self.context_request_id.wrapping_add(1);
+        self.context_state = ContextState::Idle;
         let request_id = self.request_id;
         let queue_request_id = self.queue_request_id;
         let approval_request_id = self.approval_request_id;
@@ -6351,6 +6586,39 @@ impl App for NativeApp {
                         std::mem::replace(&mut self.capability_state, CapabilityState::Idle);
                     self.capability_state = apply_capability_read(previous, config, tools);
                 }
+                UiEvent::ContextRead {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_context_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.context_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    let previous = std::mem::replace(&mut self.context_state, ContextState::Idle);
+                    self.context_state = match result {
+                        Ok(snapshot) => ContextState::Loaded {
+                            snapshot,
+                            refreshing: false,
+                            error: None,
+                        },
+                        Err(message) => match previous {
+                            ContextState::Loaded { snapshot, .. } => ContextState::Loaded {
+                                snapshot,
+                                refreshing: false,
+                                error: Some(message),
+                            },
+                            _ => ContextState::Failed(message),
+                        },
+                    };
+                }
             }
         }
         if self
@@ -6469,6 +6737,7 @@ impl App for NativeApp {
         let mut refresh_approvals = false;
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
+        let mut refresh_context = false;
         let mut refresh_skills = false;
         let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
@@ -6570,6 +6839,7 @@ impl App for NativeApp {
                             (WorkbenchView::History, "会话历史"),
                             (WorkbenchView::Queue, "待处理队列"),
                             (WorkbenchView::Capabilities, "运行能力"),
+                            (WorkbenchView::Context, "上下文预算"),
                             (WorkbenchView::Skills, "技能目录"),
                             (WorkbenchView::Search, "会话搜索"),
                         ];
@@ -6694,6 +6964,12 @@ impl App for NativeApp {
                                 ui,
                                 &self.capability_state,
                                 &mut refresh_capabilities,
+                            ),
+                            WorkbenchView::Context => render_context_panel(
+                                ui,
+                                self.selected_thread.as_deref(),
+                                &self.context_state,
+                                &mut refresh_context,
                             ),
                             WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
                             WorkbenchView::Search => {
@@ -7409,6 +7685,13 @@ impl App for NativeApp {
         {
             refresh_capabilities = true;
         }
+        if matches!(self.view, WorkbenchView::Context)
+            && matches!(self.state, ConnectionState::Ready)
+            && self.selected_thread.is_some()
+            && matches!(self.context_state, ContextState::Idle)
+        {
+            refresh_context = true;
+        }
         if let Some(thread_id) = selected {
             self.select_thread(thread_id);
         }
@@ -7487,6 +7770,42 @@ impl App for NativeApp {
                     self.approval_desk.finish_respond(&approval_id);
                     self.approval_desk_message =
                         Some("审批裁决失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            }
+        }
+        if refresh_context {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.context_request_id = self.context_request_id.wrapping_add(1);
+                let request_id = self.context_request_id;
+                let previous = std::mem::replace(&mut self.context_state, ContextState::Loading);
+                self.context_state = match previous {
+                    ContextState::Loaded {
+                        snapshot, error, ..
+                    } => ContextState::Loaded {
+                        snapshot,
+                        refreshing: true,
+                        error,
+                    },
+                    _ => ContextState::Loading,
+                };
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadContext {
+                        generation: self.generation,
+                        thread_id,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.context_state =
+                        match std::mem::replace(&mut self.context_state, ContextState::Idle) {
+                            ContextState::Loaded { snapshot, .. } => ContextState::Loaded {
+                                snapshot,
+                                refreshing: false,
+                                error: Some(CONTEXT_BUSY.to_owned()),
+                            },
+                            _ => ContextState::Failed(CONTEXT_BUSY.to_owned()),
+                        };
                 }
             }
         }
