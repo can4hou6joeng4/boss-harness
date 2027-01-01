@@ -47,13 +47,24 @@ DEPENDENCY_REVIEW_ALLOWED_LICENSES = (
     "0BSD",
     "Apache-2.0",
     "BlueOak-1.0.0",
+    "BSD-2-Clause",
     "BSD-3-Clause",
+    "CC0-1.0",
     "CC-BY-4.0",
     "ISC",
     "MIT",
     "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+)
+DEPENDENCY_REVIEW_WORKSPACE_PURL_EXCEPTIONS = (
+    "pkg:npm/boss-harness-desktop@0.2.0-rc.1723",
+    "pkg:npm/%40boss-harness/app-client@0.2.0-rc.1723",
+    "pkg:npm/%40boss-harness/protocol@0.2.0-rc.1723",
+    "pkg:npm/%40boss-harness/shared@0.2.0-rc.1723",
 )
 DEPENDENCY_REVIEW_WITH_INPUTS = frozenset({
+    "allow-dependencies-licenses",
     "allow-licenses",
     "fail-on-severity",
     "license-check",
@@ -1884,6 +1895,18 @@ def _dependency_review_policy_problems(
                 )
             if len(tokens) != len(allowed):
                 problems.append("dependency-review 的 allow-licenses 含重复许可证")
+    dependency_exceptions = mapping.get("allow-dependencies-licenses")
+    if dependency_exceptions:
+        actual = [
+            item.strip()
+            for value in dependency_exceptions
+            for item in value.split(",")
+        ]
+        expected_exceptions = list(DEPENDENCY_REVIEW_WORKSPACE_PURL_EXCEPTIONS)
+        if actual != expected_exceptions:
+            problems.append(
+                "dependency-review workspace PURL 许可证例外不匹配"
+            )
     severity = mapping.get("fail-on-severity")
     if not severity or _unquote_yaml(severity[0]).strip().lower() != "high":
         problems.append("dependency-review 必须保留 fail-on-severity: high")

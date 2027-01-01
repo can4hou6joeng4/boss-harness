@@ -1,7 +1,6 @@
-## 0.2.0-rc.1722 - 2027-01-01
+## 0.2.0-rc.1723 - 2027-01-01
 
-- 修复 provider 在建立流前同步失败时缺少模型 attempt/error 审计（[Issue #5611](https://github.com/can4hou6joeng4/boss-harness/issues/5611)）：已进入 provider 调用的请求统一记录一次失败 attempt 与模型错误，不伪造 `model_usage`；请求前取消保持不建档；补充合成 provider 离线契约回归。候选号不代表已发布。
-- 修复冷启动首次请求被错误判定为连接代际变化（[Issue #5610](https://github.com/can4hou6joeng4/boss-harness/issues/5610)）：首次握手前发起的请求复用同一 ready client，握手期间并发请求共享同一连接；已建立连接的重连与断连仍拒绝旧代际请求；补充离线连接契约回归。候选号不代表已发布。
+- 重建 CPUI 原生宿主 M5 队列路径（[Issue #5614](https://github.com/can4hou6joeng4/boss-harness/issues/5614)）：从当前 main 独立接入 Rust native/desktop 预览，覆盖 `queue/add`、`queue/remove`、`queue/get`，绑定连接代际、线程与请求令牌，固定断连和未确认回执语义；保持 Electron 为默认入口、`--provider none` 演示边界和现有招聘 CLI 权限，补充 Rust locked test CI。`queue/add` 回执严格匹配本次请求正文，不把响应正文写入投影或日志；候选号不代表已发布。
 
 ## 0.2.0-rc.1721 - 2027-01-01
 
