@@ -1,0 +1,7501 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::{OsStr, OsString};
+use std::io::{Read, Write};
+#[cfg(windows)]
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use cpui::{App, AppControl, Options, Style, Ui, Waker, Window};
+use cpui_notify::{Notification, Notifications, Permission};
+use serde_json::{Value, json};
+
+mod capability;
+mod composer;
+mod queue;
+mod queue_add;
+mod queue_get;
+mod queue_remove;
+mod skills;
+mod stream;
+mod thread_archive;
+mod thread_rename;
+mod thread_search;
+mod thread_start;
+mod turn;
+
+mod approval;
+mod approval_desk;
+mod approval_notify;
+
+use approval::{ApprovalList, approval_list_params, deadline_label, parse_approval_list};
+use approval_desk::{
+    ApprovalDesk, ApprovalRequest, ApprovalRespondError, ApprovalResponse, ApprovalRpcRejection,
+    approval_respond_params, approval_response_text, classify_respond_result,
+    parse_approval_request, parse_approval_timeout,
+};
+use approval_notify::{
+    ApprovalNotice, ApprovalNoticeBook, notice_text, parse_approval_decided,
+    parse_approval_requested,
+};
+use capability::{
+    CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
+};
+use composer::{
+    classify_turn_interrupt_error, classify_turn_start_error, interrupt_outcome_text,
+    next_client_user_message_id, parse_turn_interrupt_response, parse_turn_start_response,
+    turn_interrupt_error_text, turn_interrupt_params, turn_start_error_text, turn_start_params,
+};
+use queue::{
+    QueueSnapshot, QueueStatus, accepts_queue_event, parse_queue_snapshot,
+    parse_queue_updated_notification,
+};
+use queue_add::{
+    QueueAddition, accepts_queue_add, parse_queue_add_response, queue_add_error_text,
+    queue_add_params, queue_add_should_refresh,
+};
+use queue_get::{
+    QUEUE_GET_UNCONFIRMED, QueueGetTarget, QueueItemDetail, accepts_queue_get,
+    parse_queue_get_response, queue_get_error_text, queue_get_params, queue_get_target_for,
+};
+use queue_remove::{
+    QueueFocusPending, QueueRemoval, QueueRemoveTarget, accepts_queue_removal,
+    parse_queue_remove_response, queue_focus_after_removal, queue_item_removable,
+    queue_remove_error_text, queue_remove_params, queue_remove_should_refresh,
+    queue_remove_target_for, removable_queue_order,
+};
+use stream::{StreamDelta, StreamState};
+use thread_archive::{
+    archive_error_text, parse_thread_archive_response, parse_thread_unarchive_response,
+    remove_thread_row, thread_archive_params, unarchive_error_text,
+};
+use thread_rename::{
+    parse_thread_rename_response, rename_error_text, rename_name_valid, thread_rename_params,
+    update_thread_title,
+};
+use thread_search::{
+    SearchResults, parse_thread_search, search_error_text, search_query_valid, thread_search_params,
+};
+use thread_start::{
+    NEW_THREAD_TITLE, insert_created_thread, parse_thread_start_response, thread_start_error_text,
+    thread_start_params,
+};
+use turn::{
+    TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event_where, apply_turn_status,
+    enqueue_turn_event, parse_turn_status_notification,
+};
+
+const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
+const FRAME_QUEUE_CAPACITY: usize = 1;
+const NOTIFICATION_QUEUE_CAPACITY: usize = 32;
+const WORKER_COMMAND_CAPACITY: usize = 8;
+const STDERR_CHUNK_BYTES: usize = 8192;
+const MAX_DETAIL_ITEMS: usize = 80;
+const MAX_DETAIL_ITEM_CHARS: usize = 1200;
+const MAX_DETAIL_TOTAL_CHARS: usize = 32_000;
+const DETAIL_PAGE_SIZE: usize = 20;
+const MAX_SNAPSHOT_ITEMS: usize = 1_000_000;
+const MAX_CURSOR_CHARS: usize = 2_048;
+const MAX_SNAPSHOT_ID_CHARS: usize = 32;
+const THREAD_PAGE_LIMIT: usize = 30;
+const MAX_LOADED_THREADS: usize = 300;
+
+#[derive(Clone, Debug)]
+enum ConnectionState {
+    Starting,
+    Ready,
+    Failed(String),
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayoutMode {
+    Narrow,
+    Wide,
+}
+
+#[derive(Clone, Debug)]
+enum QueueState {
+    Idle,
+    Loading,
+    Loaded {
+        snapshot: QueueSnapshot,
+        refreshing: bool,
+        error: Option<String>,
+    },
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkbenchView {
+    History,
+    Queue,
+    Capabilities,
+    Skills,
+    Search,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SearchState {
+    query: String,
+    results: Option<SearchResults>,
+    searching: bool,
+    error: Option<String>,
+    pending_query: Option<String>,
+    click_miss: bool,
+}
+
+fn capability_read_error(config_failed: bool, tools_failed: bool) -> Option<String> {
+    match (config_failed, tools_failed) {
+        (true, true) => Some("配置与工具读取失败".into()),
+        (true, false) => Some("配置读取失败".into()),
+        (false, true) => Some("工具清单读取失败".into()),
+        (false, false) => None,
+    }
+}
+
+fn apply_capability_read(
+    previous: CapabilityState,
+    config: Result<ConfigSummary, CapabilityRpcError>,
+    tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
+) -> CapabilityState {
+    let previous_snapshot = match previous {
+        CapabilityState::Loaded { snapshot, .. } => Some(snapshot),
+        _ => None,
+    };
+    let config_failed = matches!(&config, Err(CapabilityRpcError::Failed(_)));
+    let tools_failed = matches!(&tools, Err(CapabilityRpcError::Failed(_)));
+    let error = capability_read_error(config_failed, tools_failed);
+    if previous_snapshot.is_none() && config_failed && tools_failed {
+        return CapabilityState::Failed(
+            error
+                .expect("double capability read failure carries an error")
+                .to_owned(),
+        );
+    }
+    let mut snapshot = previous_snapshot.unwrap_or(CapabilitySnapshot {
+        config: None,
+        config_unsupported: false,
+        tools: None,
+        tools_unsupported: false,
+    });
+    match config {
+        Ok(config) => {
+            snapshot.config = Some(config);
+            snapshot.config_unsupported = false;
+        }
+        Err(CapabilityRpcError::Unsupported) => {
+            snapshot.config = None;
+            snapshot.config_unsupported = true;
+        }
+        Err(CapabilityRpcError::Failed(_)) => {}
+    }
+    match tools {
+        Ok(tools) => {
+            snapshot.tools = Some(tools);
+            snapshot.tools_unsupported = false;
+        }
+        Err(CapabilityRpcError::Unsupported) => {
+            snapshot.tools = None;
+            snapshot.tools_unsupported = true;
+        }
+        Err(CapabilityRpcError::Failed(_)) => {}
+    }
+    CapabilityState::Loaded {
+        snapshot,
+        refreshing: false,
+        error,
+    }
+}
+
+fn layout_mode(width: f32) -> LayoutMode {
+    if width >= 700.0 {
+        LayoutMode::Wide
+    } else {
+        LayoutMode::Narrow
+    }
+}
+
+fn valid_display_text(value: &str, max_chars: usize, allow_empty: bool) -> bool {
+    (allow_empty || !value.is_empty())
+        && value.chars().count() <= max_chars
+        && value.chars().all(valid_display_char)
+}
+
+fn valid_display_char(character: char) -> bool {
+    !character.is_control()
+        && !matches!(
+            character,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}'
+        )
+}
+
+fn accepts_event(
+    event_generation: u64,
+    current_generation: u64,
+    event_request: u64,
+    current_request: u64,
+) -> bool {
+    event_generation == current_generation && event_request == current_request
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ThreadRow {
+    id: String,
+    title: String,
+}
+
+#[derive(Clone, Debug)]
+struct ThreadPageRows {
+    rows: Vec<ThreadRow>,
+    next_cursor: Option<String>,
+    raw_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ThreadListError {
+    Connection(String),
+    InvalidPage(String),
+}
+
+impl ThreadListError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Connection(message) | Self::InvalidPage(message) => message,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ThreadList {
+    archived: bool,
+    rows: Vec<ThreadRow>,
+    next_cursor: Option<String>,
+    seen_cursors: HashSet<String>,
+    loading_first: bool,
+    refreshing: bool,
+    loading_more: bool,
+    loaded_more: bool,
+    pending_cursor: Option<String>,
+    error: Option<String>,
+    loaded: bool,
+}
+
+impl ThreadList {
+    fn new(archived: bool) -> Self {
+        Self {
+            archived,
+            rows: Vec::new(),
+            next_cursor: None,
+            seen_cursors: HashSet::new(),
+            loading_first: false,
+            refreshing: false,
+            loading_more: false,
+            loaded_more: false,
+            pending_cursor: None,
+            error: None,
+            loaded: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ThreadLists {
+    show_archived: bool,
+    normal: ThreadList,
+    archived: ThreadList,
+}
+
+impl ThreadLists {
+    fn new() -> Self {
+        let mut normal = ThreadList::new(false);
+        normal.loading_first = true;
+        Self {
+            show_archived: false,
+            normal,
+            archived: ThreadList::new(true),
+        }
+    }
+
+    fn reset(&mut self, show_archived: bool) {
+        self.show_archived = show_archived;
+        self.normal = ThreadList::new(false);
+        self.archived = ThreadList::new(true);
+        if show_archived {
+            self.archived.loading_first = true;
+        } else {
+            self.normal.loading_first = true;
+        }
+    }
+
+    fn active(&self) -> &ThreadList {
+        if self.show_archived {
+            &self.archived
+        } else {
+            &self.normal
+        }
+    }
+
+    fn active_mut(&mut self) -> &mut ThreadList {
+        if self.show_archived {
+            &mut self.archived
+        } else {
+            &mut self.normal
+        }
+    }
+
+    fn get_mut(&mut self, archived: bool) -> &mut ThreadList {
+        if archived {
+            &mut self.archived
+        } else {
+            &mut self.normal
+        }
+    }
+
+    fn cancel_page_loads(&mut self) {
+        for list in [&mut self.normal, &mut self.archived] {
+            list.loading_more = false;
+            list.pending_cursor = None;
+            list.refreshing = false;
+        }
+    }
+
+    fn contains_thread(&self, thread_id: &str) -> bool {
+        self.normal.rows.iter().any(|row| row.id == thread_id)
+            || self.archived.rows.iter().any(|row| row.id == thread_id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DetailItem {
+    id: String,
+    label: String,
+    text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ThreadDetail {
+    id: String,
+    title: String,
+    items: Vec<DetailItem>,
+    truncated: bool,
+    snapshot_id: String,
+    item_count: usize,
+    loaded_item_count: usize,
+    next_cursor: Option<String>,
+    seen_item_ids: std::collections::HashSet<String>,
+    seen_cursors: std::collections::HashSet<String>,
+}
+
+#[derive(Clone, Debug)]
+struct ThreadPage {
+    items: Vec<DetailItem>,
+    next_cursor: Option<String>,
+    raw_count: usize,
+}
+
+#[derive(Clone, Debug)]
+enum ApprovalNotifyEvent {
+    Requested(Box<ApprovalNotice>),
+    Decided(String),
+}
+
+#[derive(Clone, Debug, Default)]
+enum ApprovalState {
+    #[default]
+    Idle,
+    Loaded {
+        list: ApprovalList,
+        error: Option<String>,
+    },
+}
+
+fn now_unix_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Debug)]
+enum DetailState {
+    Idle,
+    Loading,
+    Loaded {
+        detail: ThreadDetail,
+        loading_more: bool,
+        error: Option<String>,
+    },
+    Failed(String),
+}
+
+enum WorkerCommand {
+    SetWaker(Waker),
+    Reconnect {
+        archived: bool,
+        request_id: u64,
+    },
+    RefreshThreads {
+        archived: bool,
+        request_id: u64,
+    },
+    SetThreadsFilter {
+        archived: bool,
+    },
+    LoadThreadsPage {
+        archived: bool,
+        cursor: String,
+        request_id: u64,
+    },
+    ReadThread {
+        thread_id: String,
+        request_id: u64,
+    },
+    CreateThread {
+        request_id: u64,
+    },
+    ArchiveThread {
+        thread_id: String,
+        request_id: u64,
+    },
+    UnarchiveThread {
+        thread_id: String,
+        request_id: u64,
+    },
+    RenameThread {
+        thread_id: String,
+        name: String,
+        request_id: u64,
+    },
+    SearchThreads {
+        query: String,
+        include_archived: bool,
+        request_id: u64,
+    },
+    StartTurn {
+        thread_id: String,
+        input: String,
+        client_user_message_id: String,
+        request_id: u64,
+    },
+    InterruptTurn {
+        thread_id: String,
+        turn_id: Option<String>,
+        request_id: u64,
+    },
+    LoadThreadPage {
+        thread_id: String,
+        snapshot_id: String,
+        cursor: String,
+        request_id: u64,
+    },
+    ReadQueue {
+        thread_id: String,
+        request_id: u64,
+    },
+    RemoveQueue {
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+    },
+    GetQueue {
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+    },
+    AddQueue {
+        thread_id: String,
+        input: String,
+        client_user_message_id: String,
+        request_id: u64,
+    },
+    ReadApprovals {
+        thread_id: String,
+        request_id: u64,
+    },
+    RespondApproval {
+        approval_id: String,
+        approved: bool,
+    },
+    UnwatchQueue {
+        request_id: u64,
+    },
+    ReadCapabilities {
+        request_id: u64,
+    },
+    ReadSkills {
+        generation: u64,
+        request_id: u64,
+    },
+    Shutdown,
+}
+
+enum UiEvent {
+    State {
+        generation: u64,
+        state: ConnectionState,
+    },
+    ThreadsFirstPage {
+        generation: u64,
+        archived: bool,
+        request_id: u64,
+        result: Result<ThreadPageRows, String>,
+    },
+    ThreadsPage {
+        generation: u64,
+        archived: bool,
+        cursor: String,
+        request_id: u64,
+        result: Result<ThreadPageRows, String>,
+    },
+    ThreadDetail {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<ThreadDetail, String>,
+    },
+    ThreadCreated {
+        generation: u64,
+        request_id: u64,
+        result: Result<ThreadRow, RpcError>,
+    },
+    ThreadArchived {
+        generation: u64,
+        archived: bool,
+        request_id: u64,
+        result: Result<ThreadRow, RpcError>,
+    },
+    ThreadRenamed {
+        generation: u64,
+        request_id: u64,
+        result: Result<ThreadRow, RpcError>,
+    },
+    SearchResults {
+        generation: u64,
+        request_id: u64,
+        result: Result<SearchResults, RpcError>,
+    },
+    TurnStarted {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<(String, bool), String>,
+    },
+    TurnInterrupted {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<bool, String>,
+    },
+    ThreadPage {
+        generation: u64,
+        thread_id: String,
+        snapshot_id: String,
+        request_id: u64,
+        result: Result<ThreadPage, String>,
+    },
+    TurnStatus {
+        generation: u64,
+        event: TurnStatusEvent,
+    },
+    StreamDelta {
+        generation: u64,
+        delta: StreamDelta,
+    },
+    StreamReconcile {
+        generation: u64,
+        thread_id: String,
+    },
+    QueueList {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<QueueSnapshot, String>,
+    },
+    QueueItemRead {
+        generation: u64,
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+        result: Result<QueueItemDetail, RpcError>,
+    },
+    QueueRemoved {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<QueueRemoval, RpcError>,
+    },
+    QueueAdded {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<QueueAddition, RpcError>,
+    },
+    Approvals {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<ApprovalList, String>,
+    },
+    ApprovalNotice {
+        generation: u64,
+        event: ApprovalNotifyEvent,
+    },
+    ApprovalRequested {
+        generation: u64,
+        request: ApprovalRequest,
+    },
+    ApprovalResponded {
+        generation: u64,
+        approval_id: String,
+        result: Result<ApprovalResponse, ApprovalRespondError>,
+    },
+    Capabilities {
+        generation: u64,
+        request_id: u64,
+        config: Result<ConfigSummary, CapabilityRpcError>,
+        tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
+    },
+    Skills {
+        generation: u64,
+        request_id: u64,
+        result: Result<skills::Catalog, skills::ReadError>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CapabilityRpcError {
+    Unsupported,
+    Failed(String),
+}
+
+fn capability_request_error(error: String) -> CapabilityRpcError {
+    if error.contains("-32601") {
+        CapabilityRpcError::Unsupported
+    } else {
+        CapabilityRpcError::Failed(error)
+    }
+}
+
+struct HarnessProcess {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: Receiver<Result<Value, String>>,
+    notifications: Receiver<Value>,
+    next_id: u64,
+    pending_thread_refresh: bool,
+    turn_events: VecDeque<TurnStatusEvent>,
+    watched_queue_thread: Option<String>,
+    queue_refresh_pending: bool,
+    watched_queue_request_id: u64,
+    pending_queue_event: Option<UiEvent>,
+    stream_state: StreamState,
+    stream_events: VecDeque<StreamDelta>,
+    watched_stream_thread: Option<String>,
+    stream_reconcile_pending: bool,
+    pending_stream_event: Option<UiEvent>,
+    approval_notice_events: VecDeque<ApprovalNotifyEvent>,
+    approval_requests: VecDeque<ApprovalRequest>,
+    approval_timeout_seconds: f64,
+}
+
+#[derive(Debug)]
+struct HarnessLaunch {
+    python: OsString,
+    workspace: PathBuf,
+    env: HashMap<OsString, OsString>,
+}
+
+fn env_value<'a>(env: &'a HashMap<OsString, OsString>, key: &str) -> Option<&'a OsStr> {
+    env.iter()
+        .find(|(candidate, _)| env_key_matches(candidate, key))
+        .map(|(_, value)| value.as_os_str())
+}
+
+fn env_key_matches(candidate: &OsStr, expected: &str) -> bool {
+    #[cfg(windows)]
+    {
+        candidate.to_string_lossy().eq_ignore_ascii_case(expected)
+    }
+    #[cfg(not(windows))]
+    {
+        candidate == expected
+    }
+}
+
+fn insert_env(env: &mut HashMap<OsString, OsString>, key: &str, value: impl Into<OsString>) {
+    env.insert(key.into(), value.into());
+}
+
+fn trusted_path_value(value: &OsStr) -> bool {
+    let path = PathBuf::from(value);
+    !path.as_os_str().is_empty()
+        && !path.to_string_lossy().chars().any(char::is_control)
+        && path.to_string_lossy().len() <= 32_768
+}
+
+fn resolved_search_path(
+    value: &OsStr,
+    working_directory: &std::path::Path,
+    protected_directories: &[&std::path::Path],
+) -> Result<OsString, String> {
+    if !trusted_path_value(value) {
+        return Err("Harness 启动环境不可用".into());
+    }
+    let working_directory = working_directory
+        .canonicalize()
+        .map_err(|_| "Harness 启动环境不可用".to_owned())?;
+    let protected_directories = protected_directories
+        .iter()
+        .filter_map(|directory| directory.canonicalize().ok())
+        .collect::<Vec<_>>();
+    let mut directories = Vec::new();
+    for candidate in std::env::split_paths(value) {
+        if candidate.as_os_str().is_empty() || !candidate.is_absolute() {
+            continue;
+        }
+        let Ok(resolved) = candidate.canonicalize() else {
+            continue;
+        };
+        if !resolved.is_dir()
+            || resolved == working_directory
+            || protected_directories
+                .iter()
+                .any(|directory| resolved.starts_with(directory))
+        {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if resolved
+                .metadata()
+                .map(|metadata| metadata.permissions().mode() & 0o022 != 0)
+                .unwrap_or(true)
+            {
+                continue;
+            }
+        }
+        directories.push(resolved);
+    }
+    if directories.is_empty() {
+        return Err("Harness 启动环境不可用".into());
+    }
+    std::env::join_paths(directories).map_err(|_| "Harness 启动环境不可用".to_owned())
+}
+
+fn valid_interpreter_file(path: &std::path::Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn resolved_certificate_path(
+    value: &OsStr,
+    key: &str,
+    working_directory: &std::path::Path,
+) -> Option<OsString> {
+    if !trusted_path_value(value) {
+        return None;
+    }
+    let resolve = |path: PathBuf| {
+        if path.is_absolute() {
+            path
+        } else {
+            working_directory.join(path)
+        }
+    };
+    if key == "SSL_CERT_DIR" {
+        let mut directories = Vec::new();
+        for path in std::env::split_paths(value) {
+            if path.as_os_str().is_empty() {
+                return None;
+            }
+            let path = resolve(path);
+            if !path.is_dir() {
+                return None;
+            }
+            directories.push(path);
+        }
+        return std::env::join_paths(directories).ok();
+    }
+    let path = resolve(PathBuf::from(value));
+    let valid = if key == "REQUESTS_CA_BUNDLE" {
+        path.is_file() || path.is_dir()
+    } else {
+        path.is_file()
+    };
+    valid.then(|| path.into_os_string())
+}
+
+fn resolved_directory(
+    value: Option<&OsStr>,
+    fallback: PathBuf,
+    working_directory: &std::path::Path,
+    error: &'static str,
+) -> Result<PathBuf, String> {
+    let path = match value {
+        Some(value) if !value.to_string_lossy().trim().is_empty() => PathBuf::from(value),
+        Some(_) => return Err(error.into()),
+        None => fallback,
+    };
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        working_directory.join(path)
+    };
+    if !resolved.is_dir() {
+        return Err(error.into());
+    }
+    Ok(resolved)
+}
+
+fn resolve_configured_path(
+    value: &OsStr,
+    working_directory: &std::path::Path,
+    allow_bare_command: bool,
+) -> OsString {
+    let path = PathBuf::from(value);
+    if allow_bare_command && path.components().count() == 1 && !path.is_absolute() {
+        return value.to_os_string();
+    }
+    if path.is_absolute() {
+        path.into_os_string()
+    } else {
+        working_directory.join(path).into_os_string()
+    }
+}
+
+fn resolved_python_path(
+    value: Option<&OsStr>,
+    project_root: &std::path::Path,
+    working_directory: &std::path::Path,
+) -> Result<OsString, String> {
+    let raw = match value {
+        Some(value) if !value.to_string_lossy().trim().is_empty() => PathBuf::from(value),
+        Some(_) => return Err("Harness 模块目录不可用".into()),
+        None => project_root.join("harness/src"),
+    };
+    let mut resolved = Vec::new();
+    for path in std::env::split_paths(&raw) {
+        if path.as_os_str().is_empty() {
+            return Err("Harness 模块目录不可用".into());
+        }
+        let path = if path.is_absolute() {
+            path
+        } else {
+            working_directory.join(path)
+        };
+        if !path.is_dir() {
+            return Err("Harness 模块目录不可用".into());
+        }
+        resolved.push(path);
+    }
+    std::env::join_paths(resolved).map_err(|_| "Harness 模块目录不可用".to_owned())
+}
+
+fn resolved_interpreter(
+    value: Option<&OsStr>,
+    working_directory: &std::path::Path,
+    search_path: &OsStr,
+) -> Result<OsString, String> {
+    let value = match value {
+        Some(value)
+            if !value.to_string_lossy().trim().is_empty()
+                && value.to_string_lossy().len() <= 1024
+                && !value.to_string_lossy().chars().any(char::is_control) =>
+        {
+            value
+        }
+        Some(_) => return Err("Harness Python 解释器配置无效".into()),
+        None => OsStr::new("python3"),
+    };
+    let path = PathBuf::from(value);
+    if path.components().count() == 1 && !path.is_absolute() {
+        for directory in std::env::split_paths(search_path) {
+            let candidates = vec![directory.join(value)];
+            #[cfg(windows)]
+            if Path::new(value).extension().is_none() {
+                if value.eq_ignore_ascii_case(OsStr::new("python3")) {
+                    candidates.push(directory.join("python.exe"));
+                }
+                candidates.push(directory.join(format!("{}.exe", value.to_string_lossy())));
+            }
+            for candidate in candidates {
+                if valid_interpreter_file(&candidate) {
+                    return candidate
+                        .canonicalize()
+                        .map(PathBuf::into_os_string)
+                        .map_err(|_| "Harness Python 解释器不可用".to_owned());
+                }
+            }
+        }
+        return Err("Harness Python 解释器不可用".into());
+    }
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        working_directory.join(path)
+    };
+    if !valid_interpreter_file(&resolved) {
+        return Err("Harness Python 解释器不可用".into());
+    }
+    resolved
+        .canonicalize()
+        .map(PathBuf::into_os_string)
+        .map_err(|_| "Harness Python 解释器不可用".to_owned())
+}
+
+fn build_harness_launch(
+    source_env: &HashMap<OsString, OsString>,
+    project_root: PathBuf,
+    working_directory: PathBuf,
+) -> Result<HarnessLaunch, String> {
+    let workspace = resolved_directory(
+        env_value(source_env, "BOSS_HARNESS_WORKSPACE"),
+        project_root.clone(),
+        &working_directory,
+        "Harness 工作目录不可用",
+    )?;
+    let source_path =
+        env_value(source_env, "PATH").ok_or_else(|| "Harness 启动环境不可用".to_owned())?;
+    let path = resolved_search_path(
+        source_path,
+        &working_directory,
+        &[&project_root, &workspace],
+    )?;
+
+    let python = resolved_interpreter(
+        env_value(source_env, "BOSS_HARNESS_PYTHON"),
+        &working_directory,
+        &path,
+    )?;
+    let python_path = resolved_python_path(
+        env_value(source_env, "BOSS_HARNESS_PYTHONPATH"),
+        &project_root,
+        &working_directory,
+    )?;
+    let python_path_value = python_path;
+    if !trusted_path_value(&python_path_value) {
+        return Err("Harness 模块目录不可用".into());
+    }
+    let mut child_env = HashMap::new();
+    insert_env(&mut child_env, "PATH", path);
+    insert_env(&mut child_env, "PYTHONPATH", python_path_value);
+    insert_env(&mut child_env, "PYTHONUNBUFFERED", "1");
+    insert_env(&mut child_env, "PYTHONIOENCODING", "utf-8");
+
+    #[cfg(unix)]
+    for key in [
+        "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE",
+    ] {
+        if let Some(value) = env_value(source_env, key).filter(|value| trusted_path_value(value)) {
+            insert_env(&mut child_env, key, value.to_os_string());
+        }
+    }
+    #[cfg(windows)]
+    {
+        let system_root = env_value(source_env, "SYSTEMROOT")
+            .filter(|value| trusted_path_value(value) && Path::new(value).is_dir())
+            .ok_or_else(|| "Harness 启动环境不可用".to_owned())?;
+        insert_env(&mut child_env, "SYSTEMROOT", system_root.to_os_string());
+    }
+    #[cfg(windows)]
+    for key in [
+        "WINDIR",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+    ] {
+        if let Some(value) = env_value(source_env, key).filter(|value| trusted_path_value(value)) {
+            insert_env(&mut child_env, key, value.to_os_string());
+        }
+    }
+    for key in [
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+    ] {
+        if let Some(value) = env_value(source_env, key)
+            .and_then(|value| resolved_certificate_path(value, key, &working_directory))
+        {
+            insert_env(&mut child_env, key, value);
+        }
+    }
+    for key in [
+        "BOSS_HARNESS_DIR",
+        "BOSS_CLI_HARNESS_DIR",
+        "BOSS_CLI_BIN",
+        "BOSS_CLI_DATA_DIR",
+    ] {
+        if let Some(value) = env_value(source_env, key)
+            .filter(|value| !value.to_string_lossy().trim().is_empty() && trusted_path_value(value))
+        {
+            insert_env(
+                &mut child_env,
+                key,
+                resolve_configured_path(value, &working_directory, key == "BOSS_CLI_BIN"),
+            );
+        }
+    }
+
+    Ok(HarnessLaunch {
+        python,
+        workspace,
+        env: child_env,
+    })
+}
+
+impl HarnessProcess {
+    fn spawn() -> Result<Self, String> {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .ok_or_else(|| "无法定位项目目录".to_owned())?
+            .to_path_buf();
+        let working_directory =
+            std::env::current_dir().map_err(|_| "Harness 启动环境不可用".to_owned())?;
+        let source_env = std::env::vars_os().collect::<HashMap<_, _>>();
+        let launch = build_harness_launch(&source_env, project_root, working_directory)?;
+        let mut command = Command::new(launch.python);
+        command
+            .args([
+                "-m",
+                "boss_harness",
+                "--listen",
+                "stdio://",
+                "--provider",
+                "none",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .current_dir(launch.workspace)
+            .env_clear()
+            .envs(launch.env);
+        let child = command
+            .spawn()
+            .map_err(|_| "启动 Harness 失败".to_owned())?;
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notification_receiver) =
+            mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        let mut process = Self {
+            child,
+            stdin: None,
+            stdout: receiver,
+            notifications: notification_receiver,
+            next_id: 1,
+            pending_thread_refresh: false,
+            turn_events: VecDeque::new(),
+            watched_queue_thread: None,
+            queue_refresh_pending: false,
+            watched_queue_request_id: 0,
+            pending_queue_event: None,
+            stream_state: StreamState::default(),
+            stream_events: VecDeque::new(),
+            watched_stream_thread: None,
+            stream_reconcile_pending: false,
+            pending_stream_event: None,
+            approval_notice_events: VecDeque::new(),
+            approval_requests: VecDeque::new(),
+            approval_timeout_seconds: approval_desk::DEFAULT_APPROVAL_TIMEOUT_SECONDS,
+        };
+        let stdin = process
+            .child
+            .stdin
+            .take()
+            .ok_or_else(|| "Harness stdin 不可用".to_owned())?;
+        let stdout = process
+            .child
+            .stdout
+            .take()
+            .ok_or_else(|| "Harness stdout 不可用".to_owned())?;
+        let stderr = process
+            .child
+            .stderr
+            .take()
+            .ok_or_else(|| "Harness stderr 不可用".to_owned())?;
+        process.stdin = Some(stdin);
+        thread::Builder::new()
+            .name("harness-rpc-reader".into())
+            .spawn(move || read_frames(stdout, sender, notification_sender))
+            .map_err(|error| format!("启动 RPC 读取线程失败：{error}"))?;
+        thread::Builder::new()
+            .name("harness-stderr-drain".into())
+            .spawn(move || drain_stderr(stderr))
+            .map_err(|error| format!("启动诊断读取线程失败：{error}"))?;
+        Ok(process)
+    }
+
+    fn send(&mut self, frame: &Value) -> Result<(), String> {
+        let mut encoded = serde_json::to_vec(frame).map_err(|_| "RPC 请求无法编码".to_owned())?;
+        encoded.push(b'\n');
+        if encoded.len() > MAX_FRAME_BYTES {
+            return Err("RPC 请求超过 8 MiB 帧上限".into());
+        }
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| "Harness stdin 已关闭".to_owned())?;
+        stdin
+            .write_all(&encoded)
+            .and_then(|_| stdin.flush())
+            .map_err(|error| format!("写入 Harness RPC 失败：{error}"))
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.request_with_timeout(method, params, REQUEST_TIMEOUT)
+    }
+
+    fn request_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        self.optional_request(method, params, timeout)?
+            .ok_or_else(|| format!("Harness {method} 请求失败（-32601）"))
+    }
+
+    fn optional_request(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Option<Value>, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))?;
+        let deadline = Instant::now() + timeout;
+        let frame = loop {
+            self.collect_notifications()?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!("等待 Harness {method} 响应超时"));
+            }
+            match self
+                .stdout
+                .recv_timeout(remaining.min(Duration::from_millis(10)))
+            {
+                Ok(Ok(frame)) if frame.get("id").and_then(Value::as_u64) == Some(id) => {
+                    break frame;
+                }
+                Ok(Ok(_)) => {
+                    return Err("Harness 返回与当前请求不匹配的 JSON-RPC 帧".into());
+                }
+                Ok(Err(error)) => return Err(error),
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Harness RPC 响应通道已关闭".into());
+                }
+            }
+        };
+        match response_result(frame, id) {
+            Ok(result) => Ok(Some(result)),
+            Err(error) if error.is_method_not_found() => Ok(None),
+            Err(error) => Err(error.message),
+        }
+    }
+
+    fn request_with_error(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))?;
+        let deadline = Instant::now() + timeout;
+        let frame = loop {
+            self.collect_notifications()?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(RpcError::message(&format!(
+                    "等待 Harness {method} 响应超时"
+                )));
+            }
+            match self
+                .stdout
+                .recv_timeout(remaining.min(Duration::from_millis(10)))
+            {
+                Ok(Ok(frame)) if frame.get("id").and_then(Value::as_u64) == Some(id) => {
+                    break frame;
+                }
+                Ok(Ok(_)) => {
+                    return Err(RpcError::message(
+                        "Harness 返回与当前请求不匹配的 JSON-RPC 帧",
+                    ));
+                }
+                Ok(Err(error)) => return Err(RpcError::message(&error)),
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(RpcError::message("Harness RPC 响应通道已关闭"));
+                }
+            }
+        };
+        response_result(frame, id)
+    }
+
+    fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
+        self.send(&json!({"jsonrpc":"2.0", "method":method, "params":params}))
+    }
+
+    fn connect(&mut self, archived: bool) -> Result<ThreadPageRows, ThreadListError> {
+        let initialize = self
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion":"0.2.0",
+                    "clientInfo":{"name":"boss-harness-native","version":env!("CARGO_PKG_VERSION")},
+                    "capabilities":{"experimentalApi":false,"bidirectionalRequests":true}
+                }),
+            )
+            .map_err(ThreadListError::Connection)?;
+        if initialize["serverName"] != "boss-harness" || initialize["protocolVersion"] != "0.2.0" {
+            return Err(ThreadListError::Connection(
+                "Harness 身份或协议版本不匹配".into(),
+            ));
+        }
+        self.approval_timeout_seconds = parse_approval_timeout(&initialize);
+        self.notify("initialized", json!({}))
+            .map_err(ThreadListError::Connection)?;
+        self.list_threads_page(archived, None)
+    }
+
+    fn respond_approval(&mut self, approval_id: &str, approved: bool) -> Result<Value, RpcError> {
+        self.request_with_error(
+            "approval/respond",
+            approval_respond_params(approval_id, approved),
+            Duration::from_secs_f64(self.approval_timeout_seconds),
+        )
+    }
+
+    fn list_threads_page(
+        &mut self,
+        archived: bool,
+        cursor: Option<&str>,
+    ) -> Result<ThreadPageRows, ThreadListError> {
+        let mut params = json!({"limit":THREAD_PAGE_LIMIT, "archived":archived});
+        if let Some(cursor) = cursor {
+            params["cursor"] = Value::String(cursor.to_owned());
+        }
+        let response = self
+            .request("thread/list", params)
+            .map_err(ThreadListError::Connection)?;
+        parse_thread_list_page(&response).map_err(ThreadListError::InvalidPage)
+    }
+
+    fn create_thread(&mut self) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/start",
+            thread_start_params(NEW_THREAD_TITLE),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_start_response(&response).map_err(RpcError::from)
+    }
+
+    fn archive_thread(&mut self, thread_id: &str) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/archive",
+            thread_archive_params(thread_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_archive_response(&response, true)
+    }
+
+    fn unarchive_thread(&mut self, thread_id: &str) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/unarchive",
+            thread_archive_params(thread_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_unarchive_response(&response, false)
+    }
+
+    fn rename_thread(&mut self, thread_id: &str, name: &str) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/name/set",
+            thread_rename_params(thread_id, name),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_rename_response(&response)
+    }
+
+    fn search_threads(
+        &mut self,
+        query: &str,
+        include_archived: bool,
+    ) -> Result<SearchResults, RpcError> {
+        let response = self.request_with_error(
+            "thread/search",
+            thread_search_params(query, include_archived),
+            SEARCH_TIMEOUT,
+        )?;
+        parse_thread_search(&response).map_err(RpcError::from)
+    }
+
+    fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
+        let response = self.request("queue/list", json!({"threadId":thread_id}))?;
+        parse_queue_snapshot(&response)
+    }
+
+    fn remove_queue(&mut self, thread_id: &str, queue_id: &str) -> Result<QueueRemoval, RpcError> {
+        let response = self.request_with_error(
+            "queue/remove",
+            queue_remove_params(thread_id, queue_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_remove_response(&response, queue_id)
+    }
+
+    fn get_queue(&mut self, thread_id: &str, queue_id: &str) -> Result<QueueItemDetail, RpcError> {
+        let response = self.request_with_error(
+            "queue/get",
+            queue_get_params(thread_id, queue_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_get_response(&response, queue_id)
+    }
+
+    fn add_queue(
+        &mut self,
+        thread_id: &str,
+        input: &str,
+        client_user_message_id: &str,
+    ) -> Result<QueueAddition, RpcError> {
+        let response = self.request_with_error(
+            "queue/add",
+            queue_add_params(thread_id, input, client_user_message_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_add_response(&response, input, client_user_message_id)
+    }
+
+    fn read_approvals(&mut self, thread_id: &str) -> Result<ApprovalList, String> {
+        match self.optional_request(
+            "approval/list",
+            approval_list_params(thread_id),
+            REQUEST_TIMEOUT,
+        )? {
+            Some(response) => parse_approval_list(&response),
+            None => Err("当前内核不支持审批列表".to_owned()),
+        }
+    }
+
+    fn read_skills(&mut self) -> Result<skills::Catalog, skills::ReadError> {
+        let response = self
+            .optional_request("skills/list", json!({}), REQUEST_TIMEOUT)
+            .map_err(|_| skills::ReadError::Failed)?
+            .ok_or(skills::ReadError::Unsupported)?;
+        skills::parse_catalog(&response).ok_or(skills::ReadError::Failed)
+    }
+
+    fn read_capabilities(
+        &mut self,
+    ) -> (
+        Result<ConfigSummary, CapabilityRpcError>,
+        Result<Vec<ToolSummary>, CapabilityRpcError>,
+    ) {
+        let config = self
+            .request("config/read", json!({}))
+            .map_err(capability_request_error)
+            .and_then(|response| parse_config(&response).map_err(CapabilityRpcError::Failed));
+        let tools = self
+            .request("tool/list", json!({}))
+            .map_err(capability_request_error)
+            .and_then(|response| parse_tools(&response).map_err(CapabilityRpcError::Failed));
+        (config, tools)
+    }
+
+    fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
+        let response = self.request(
+            "thread/read",
+            json!({"threadId":thread_id,"excludeTurns":true,"snapshot":true}),
+        )?;
+        let (title, snapshot_id, item_count) = parse_snapshot_header(&response, thread_id)?;
+        let page = self.read_thread_page(thread_id, &snapshot_id, None)?;
+        let mut detail = ThreadDetail {
+            id: thread_id.to_owned(),
+            title,
+            items: Vec::new(),
+            truncated: false,
+            snapshot_id,
+            item_count,
+            loaded_item_count: 0,
+            next_cursor: None,
+            seen_item_ids: std::collections::HashSet::new(),
+            seen_cursors: std::collections::HashSet::new(),
+        };
+        append_thread_page(&mut detail, page)?;
+        Ok(detail)
+    }
+
+    fn read_thread_page(
+        &mut self,
+        thread_id: &str,
+        snapshot_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<ThreadPage, String> {
+        let mut params = json!({
+            "threadId":thread_id,
+            "snapshotId":snapshot_id,
+            "limit":DETAIL_PAGE_SIZE,
+        });
+        if let Some(cursor) = cursor {
+            params["cursor"] = Value::String(cursor.to_owned());
+        }
+        let response = self.request("thread/items/list", params)?;
+        parse_thread_page(&response, thread_id)
+    }
+
+    fn collect_notifications(&mut self) -> Result<(), String> {
+        loop {
+            match self.notifications.try_recv() {
+                Ok(frame) if is_server_request(&frame) => {
+                    let method = frame.get("method").and_then(Value::as_str);
+                    if method == Some("item/tool/requestApproval") {
+                        if let Some(request) = parse_approval_request(&frame) {
+                            self.approval_requests.push_back(request);
+                        }
+                    } else if let Some(reply) = server_request_not_found_reply(&frame) {
+                        self.send(&reply)?;
+                    }
+                }
+                Ok(frame) => {
+                    let method = frame.get("method").and_then(Value::as_str);
+                    if matches!(
+                        method,
+                        Some(
+                            "thread/created"
+                                | "thread/updated"
+                                | "thread/renamed"
+                                | "thread/archived"
+                                | "thread/deleted"
+                                | "thread/unarchived"
+                        )
+                    ) {
+                        self.pending_thread_refresh = true;
+                    }
+                    if let Some(thread_id) = parse_queue_updated_notification(&frame) {
+                        if self.watched_queue_thread.as_deref() == Some(thread_id.as_str()) {
+                            self.queue_refresh_pending = true;
+                        }
+                    }
+                    if matches!(
+                        method,
+                        Some(
+                            "turn/started" | "turn/completed" | "thread/updated" | "session/error"
+                        )
+                    ) {
+                        if let Some(event) = parse_turn_status_notification(&frame) {
+                            if self.stream_state.wants_reconcile(
+                                self.watched_stream_thread.as_deref(),
+                                &event.thread_id,
+                                !matches!(event.status, TurnStatus::Running),
+                                false,
+                            ) {
+                                self.stream_reconcile_pending = true;
+                            }
+                            enqueue_turn_event(&mut self.turn_events, event);
+                        }
+                    }
+                    if method == Some("approval/requested") {
+                        if let Some(notice) = parse_approval_requested(&frame) {
+                            self.approval_notice_events
+                                .push_back(ApprovalNotifyEvent::Requested(Box::new(notice)));
+                        }
+                    }
+                    if method == Some("approval/decided") {
+                        if let Some(approval_id) = parse_approval_decided(&frame) {
+                            self.approval_notice_events
+                                .push_back(ApprovalNotifyEvent::Decided(approval_id));
+                        }
+                    }
+                    if matches!(method, Some("agentMessage/delta" | "item/completed")) {
+                        if let Some(delta) = self.stream_state.apply_notification(&frame) {
+                            if self.stream_state.wants_reconcile(
+                                self.watched_stream_thread.as_deref(),
+                                &delta.thread_id,
+                                false,
+                                delta.completed,
+                            ) {
+                                self.stream_reconcile_pending = true;
+                            }
+                            enqueue_stream_delta(&mut self.stream_events, delta);
+                        }
+                    }
+                    if method == Some("thread/deleted") || method == Some("thread/archived") {
+                        if let Some(thread_id) = frame
+                            .get("params")
+                            .and_then(Value::as_object)
+                            .and_then(|params| params.get("threadId"))
+                            .and_then(Value::as_str)
+                            .filter(|value| valid_display_text(value, 200, false))
+                        {
+                            self.stream_state.remove_thread(&thread_id);
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err("Harness RPC 通知通道已关闭".into());
+                }
+            }
+        }
+    }
+
+    fn drain_notifications(&mut self) -> Result<bool, String> {
+        self.collect_notifications()?;
+        let refresh_threads = self.pending_thread_refresh;
+        self.pending_thread_refresh = false;
+        Ok(refresh_threads)
+    }
+
+    fn watch_queue(&mut self, thread_id: Option<String>, request_id: u64) {
+        self.watched_queue_thread = thread_id;
+        self.watched_queue_request_id = request_id;
+        self.queue_refresh_pending = false;
+        self.pending_queue_event = None;
+    }
+
+    fn stop(&mut self) {
+        let _ = self.request_with_timeout("shutdown", json!({}), SHUTDOWN_TIMEOUT);
+        self.stdin.take();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            if self.child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for HarnessProcess {
+    fn drop(&mut self) {
+        self.stdin.take();
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn parse_thread_list_page(response: &Value) -> Result<ThreadPageRows, String> {
+    let rows = response
+        .get("threads")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness thread/list 响应缺少会话列表".to_owned())?;
+    if rows.len() > THREAD_PAGE_LIMIT {
+        return Err("Harness thread/list 响应超过请求数量".into());
+    }
+    let next_cursor = match response.get("nextCursor") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(cursor))
+            if !cursor.is_empty() && cursor.chars().count() <= MAX_CURSOR_CHARS =>
+        {
+            Some(cursor.to_owned())
+        }
+        _ => return Err("Harness thread/list 返回无效分页游标".into()),
+    };
+    if rows.is_empty() && next_cursor.is_some() {
+        return Err("Harness thread/list 返回空页但仍有分页游标".into());
+    }
+    let mut ids = HashSet::new();
+    let mut projected = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| valid_display_text(value, 200, false))
+            .ok_or_else(|| "Harness thread/list 返回无效会话标识".to_owned())?;
+        if !ids.insert(id.to_owned()) {
+            return Err("Harness thread/list 返回重复会话标识".to_owned());
+        }
+        let title = row
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|value| valid_display_text(value, 500, true))
+            .ok_or_else(|| "Harness thread/list 返回无效会话标题".to_owned())?;
+        projected.push(ThreadRow {
+            id: id.to_owned(),
+            title: title.to_owned(),
+        });
+    }
+    Ok(ThreadPageRows {
+        raw_count: projected.len(),
+        rows: projected,
+        next_cursor,
+    })
+}
+
+fn replace_thread_rows(list: &mut ThreadList, page: ThreadPageRows) -> Result<(), String> {
+    if page.raw_count == 0 && page.next_cursor.is_some() {
+        return Err("Harness thread/list 返回空页但仍有分页游标".into());
+    }
+    if page.raw_count > MAX_LOADED_THREADS {
+        return Err("Harness thread/list 超过会话加载上限".into());
+    }
+    let mut ids = HashSet::new();
+    for row in &page.rows {
+        if !ids.insert(row.id.as_str()) {
+            return Err("Harness thread/list 返回重复会话标识".into());
+        }
+    }
+    list.rows = page.rows;
+    list.seen_cursors.clear();
+    if let Some(cursor) = &page.next_cursor {
+        list.seen_cursors.insert(cursor.clone());
+    }
+    list.next_cursor = page.next_cursor;
+    list.loading_first = false;
+    list.refreshing = false;
+    list.loading_more = false;
+    list.loaded_more = false;
+    list.pending_cursor = None;
+    list.error = None;
+    list.loaded = true;
+    Ok(())
+}
+
+fn begin_load_more(list: &mut ThreadList, archived: bool, cursor: &str) -> bool {
+    if list.archived != archived || list.loading_first || list.refreshing || list.loading_more {
+        return false;
+    }
+    if list.rows.len() >= MAX_LOADED_THREADS {
+        return false;
+    }
+    if list.next_cursor.as_deref() != Some(cursor) {
+        return false;
+    }
+    list.loading_more = true;
+    list.pending_cursor = Some(cursor.to_owned());
+    list.error = None;
+    true
+}
+
+fn apply_threads_first_page(list: &mut ThreadList, page: ThreadPageRows) -> Result<(), String> {
+    if list.loaded_more {
+        list.loading_first = false;
+        list.refreshing = false;
+        list.loading_more = false;
+        list.pending_cursor = None;
+        list.error = None;
+        return Ok(());
+    }
+    replace_thread_rows(list, page)
+}
+
+fn append_thread_rows(
+    list: &mut ThreadList,
+    archived: bool,
+    cursor: &str,
+    page: ThreadPageRows,
+) -> Result<(), String> {
+    if list.archived != archived {
+        return Err("Harness thread/list 分页筛选不匹配".into());
+    }
+    if list.pending_cursor.as_deref() != Some(cursor) {
+        return Err("Harness thread/list 分页游标不匹配".into());
+    }
+    if page.raw_count == 0 && page.next_cursor.is_some() {
+        return Err("Harness thread/list 返回空页但仍有分页游标".into());
+    }
+    if list.rows.len() + page.raw_count > MAX_LOADED_THREADS {
+        return Err("Harness thread/list 超过会话加载上限".into());
+    }
+    let mut ids: HashSet<&str> = list.rows.iter().map(|row| row.id.as_str()).collect();
+    for row in &page.rows {
+        if !ids.insert(row.id.as_str()) {
+            return Err("Harness thread/list 返回重复会话标识".into());
+        }
+    }
+    if let Some(next_cursor) = &page.next_cursor {
+        if list.seen_cursors.contains(next_cursor) {
+            return Err("Harness thread/list 返回重复分页游标".into());
+        }
+    }
+    if page.raw_count > 0 {
+        list.loaded_more = true;
+    }
+    list.rows.extend(page.rows);
+    if let Some(next_cursor) = page.next_cursor {
+        list.seen_cursors.insert(next_cursor.clone());
+        list.next_cursor = Some(next_cursor);
+    } else {
+        list.next_cursor = None;
+    }
+    list.loading_more = false;
+    list.pending_cursor = None;
+    list.error = None;
+    Ok(())
+}
+
+fn fail_threads_page(list: &mut ThreadList, message: String) {
+    list.loading_first = false;
+    list.refreshing = false;
+    list.loading_more = false;
+    list.pending_cursor = None;
+    list.error = Some(message);
+}
+
+fn selection_in_list(selected: Option<&str>, list: &ThreadList) -> bool {
+    match selected {
+        Some(id) => list.rows.iter().any(|row| row.id == id),
+        None => true,
+    }
+}
+
+fn parse_thread_header(response: &Value, requested_id: &str) -> Result<String, String> {
+    let thread = response
+        .get("thread")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "Harness thread/read 响应缺少会话".to_owned())?;
+    let id = thread
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|value| *value == requested_id && valid_display_text(value, 200, false))
+        .ok_or_else(|| "Harness thread/read 返回的会话标识不匹配".to_owned())?;
+    let title = thread
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|value| valid_display_text(value, 500, true))
+        .ok_or_else(|| "Harness thread/read 返回无效会话标题".to_owned())?;
+    let _ = id;
+    Ok(title.to_owned())
+}
+
+fn parse_snapshot_header(
+    response: &Value,
+    requested_id: &str,
+) -> Result<(String, String, usize), String> {
+    let encoded =
+        serde_json::to_vec(response).map_err(|_| "Harness thread/read 响应无法编码".to_owned())?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Harness thread/read 响应超过 1 MiB 展示上限".into());
+    }
+    let title = parse_thread_header(response, requested_id)?;
+    let items = response
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness thread/read 响应缺少快照条目数组".to_owned())?;
+    if !items.is_empty() {
+        return Err("Harness snapshot thread/read 不应返回完整条目".into());
+    }
+    let snapshot_id = response
+        .get("snapshotId")
+        .and_then(Value::as_str)
+        .filter(|value| {
+            value.len() == MAX_SNAPSHOT_ID_CHARS
+                && value
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || ('a'..='f').contains(&character))
+        })
+        .ok_or_else(|| "Harness thread/read 返回无效快照标识".to_owned())?;
+    let item_count = response
+        .get("itemCount")
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|value| *value <= MAX_SNAPSHOT_ITEMS)
+        .ok_or_else(|| "Harness thread/read 返回无效条目数量".to_owned())?;
+    Ok((title, snapshot_id.to_owned(), item_count))
+}
+
+fn parse_thread_page(response: &Value, requested_id: &str) -> Result<ThreadPage, String> {
+    let encoded = serde_json::to_vec(response)
+        .map_err(|_| "Harness thread/items/list 响应无法编码".to_owned())?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Harness thread/items/list 响应超过 1 MiB 展示上限".into());
+    }
+    let items = response
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness thread/items/list 响应缺少条目".to_owned())?;
+    if items.len() > 200 {
+        return Err("Harness thread/items/list 返回条目超过单页上限".into());
+    }
+    let next_cursor = match response.get("nextCursor") {
+        Some(Value::Null) | None => None,
+        Some(Value::String(cursor))
+            if !cursor.is_empty() && cursor.chars().count() <= MAX_CURSOR_CHARS =>
+        {
+            Some(cursor.to_owned())
+        }
+        _ => return Err("Harness thread/items/list 返回无效分页游标".into()),
+    };
+    let mut ids = std::collections::HashSet::new();
+    let mut projected = Vec::with_capacity(items.len());
+    for item in items {
+        if item.get("threadId").and_then(Value::as_str) != Some(requested_id) {
+            return Err("Harness thread/items/list 条目会话标识不匹配".into());
+        }
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| valid_display_text(value, 200, false))
+            .ok_or_else(|| "Harness thread/items/list 返回无效条目标识".to_owned())?;
+        if !ids.insert(id.to_owned()) {
+            return Err("Harness thread/items/list 返回重复条目".into());
+        }
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        let (label, text) = match kind {
+            "userMessage" => ("用户", item_text(item)),
+            "agentMessage" => ("助手", item_text(item)),
+            "system" => ("系统", item_text(item)),
+            "toolCall" => ("工具", "工具调用记录"),
+            _ => return Err("Harness thread/items/list 返回未知条目类型".into()),
+        };
+        projected.push(DetailItem {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            text: text.to_owned(),
+        });
+    }
+    Ok(ThreadPage {
+        raw_count: projected.len(),
+        items: projected,
+        next_cursor,
+    })
+}
+
+fn append_thread_page(detail: &mut ThreadDetail, page: ThreadPage) -> Result<(), String> {
+    if page.raw_count == 0 && page.next_cursor.is_some() {
+        return Err("Harness 分页返回空条目但仍有游标".into());
+    }
+    if let Some(cursor) = &page.next_cursor {
+        if !detail.seen_cursors.insert(cursor.clone()) {
+            return Err("Harness 分页返回重复游标".into());
+        }
+    }
+    if detail.loaded_item_count + page.raw_count > detail.item_count {
+        return Err("Harness 分页条目数量超过快照总数".into());
+    }
+    for mut item in page.items {
+        if !detail.seen_item_ids.insert(item.id.clone()) {
+            return Err("Harness 分页返回重复条目".into());
+        }
+        let available = MAX_DETAIL_TOTAL_CHARS.saturating_sub(
+            detail
+                .items
+                .iter()
+                .map(|item| item.text.chars().count())
+                .sum(),
+        );
+        if item.text.chars().count() > MAX_DETAIL_ITEM_CHARS {
+            detail.truncated = true;
+            item.text = item.text.chars().take(MAX_DETAIL_ITEM_CHARS).collect();
+        }
+        if available == 0 || detail.items.len() >= MAX_DETAIL_ITEMS {
+            detail.truncated = true;
+            continue;
+        }
+        if item.text.chars().count() > available {
+            item.text = item.text.chars().take(available).collect();
+            detail.truncated = true;
+        }
+        detail.items.push(item);
+    }
+    detail.loaded_item_count += page.raw_count;
+    if detail.loaded_item_count == detail.item_count && page.next_cursor.is_some() {
+        return Err("Harness 分页在条目总数完成后仍返回游标".into());
+    }
+    if detail.loaded_item_count < detail.item_count && page.next_cursor.is_none() {
+        return Err("Harness 分页在条目总数完成前结束".into());
+    }
+    detail.next_cursor = page.next_cursor;
+    Ok(())
+}
+
+#[cfg(test)]
+fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDetail, String> {
+    let encoded =
+        serde_json::to_vec(response).map_err(|_| "Harness thread/read 响应无法编码".to_owned())?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Harness thread/read 响应超过 1 MiB 展示上限".into());
+    }
+    let title = parse_thread_header(response, requested_id)?;
+    let id = requested_id;
+    let items = response
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness thread/read 响应缺少条目".to_owned())?;
+    if items
+        .iter()
+        .any(|item| item.get("threadId").and_then(Value::as_str) != Some(requested_id))
+    {
+        return Err("Harness thread/read 条目会话标识不匹配".into());
+    }
+    let mut total_chars = 0;
+    let mut projected = Vec::new();
+    let mut truncated = items.len() > MAX_DETAIL_ITEMS;
+    for item in items.iter().take(MAX_DETAIL_ITEMS) {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        let (label, text) = match kind {
+            "userMessage" => ("用户", item_text(item)),
+            "agentMessage" => ("助手", item_text(item)),
+            "system" => ("系统", item_text(item)),
+            "toolCall" => ("工具", "工具调用记录"),
+            _ => return Err("Harness thread/read 返回未知条目类型".into()),
+        };
+        if text.chars().count() > MAX_DETAIL_ITEM_CHARS {
+            truncated = true;
+        }
+        let available = MAX_DETAIL_TOTAL_CHARS.saturating_sub(total_chars);
+        if available == 0 {
+            truncated = true;
+            break;
+        }
+        let item_limit = MAX_DETAIL_ITEM_CHARS.min(available);
+        let bounded = text.chars().take(item_limit).collect::<String>();
+        total_chars += bounded.chars().count();
+        if bounded.chars().count() < text.chars().count() {
+            truncated = true;
+        }
+        projected.push(DetailItem {
+            id: item
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            label: label.to_owned(),
+            text: bounded,
+        });
+    }
+    let projected_count = projected.len();
+    let seen_item_ids = projected.iter().map(|item| item.id.clone()).collect();
+    Ok(ThreadDetail {
+        id: id.to_owned(),
+        title,
+        items: projected,
+        truncated,
+        snapshot_id: String::new(),
+        item_count: projected_count,
+        loaded_item_count: projected_count,
+        next_cursor: None,
+        seen_item_ids,
+        seen_cursors: std::collections::HashSet::new(),
+    })
+}
+
+fn item_text(item: &Value) -> &str {
+    item.get("text")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            item.get("textOmitted")
+                .and_then(Value::as_bool)
+                .filter(|omitted| *omitted)
+                .map(|_| "内容省略")
+        })
+        .unwrap_or("")
+}
+
+fn is_thread_notification(frame: &Value) -> Result<bool, String> {
+    if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0") || frame.get("id").is_some() {
+        return Err("Harness 返回无效 JSON-RPC 通知".into());
+    }
+    let method = frame
+        .get("method")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Harness 返回无效 JSON-RPC 通知方法".to_owned())?;
+    let recognized = matches!(
+        method,
+        "thread/created"
+            | "thread/updated"
+            | "thread/renamed"
+            | "thread/archived"
+            | "thread/deleted"
+            | "thread/unarchived"
+            | "turn/started"
+            | "turn/completed"
+            | "session/error"
+            | "queue/updated"
+            | "item/started"
+            | "agentMessage/delta"
+            | "item/completed"
+            | "approval/requested"
+            | "approval/decided"
+    );
+    let approval_notification = matches!(method, "approval/requested" | "approval/decided");
+    let turn_notification = matches!(
+        method,
+        "turn/started" | "turn/completed" | "thread/updated" | "session/error"
+    );
+    let queue_notification = method == "queue/updated";
+    let stream_notification = matches!(
+        method,
+        "item/started" | "agentMessage/delta" | "item/completed"
+    );
+    if recognized
+        && frame
+            .get("params")
+            .is_some_and(|params| !params.is_object())
+        && !turn_notification
+        && !queue_notification
+        && !stream_notification
+        && !approval_notification
+    {
+        return Err("Harness 返回无效 JSON-RPC 通知参数".into());
+    }
+    Ok(recognized
+        && ((!turn_notification
+            && !queue_notification
+            && !stream_notification
+            && !approval_notification)
+            || frame.get("params").is_some_and(Value::is_object)))
+}
+
+fn is_server_request(frame: &Value) -> bool {
+    frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+        && frame.get("id").is_some()
+        && frame.get("method").and_then(Value::as_str).is_some()
+}
+
+fn server_request_not_found_reply(frame: &Value) -> Option<Value> {
+    let id = frame.get("id").clone()?;
+    Some(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": -32601, "message": "Method not found"}
+    }))
+}
+
+fn response_result(frame: Value, id: u64) -> Result<Value, RpcError> {
+    if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || frame.get("id").and_then(Value::as_u64) != Some(id)
+    {
+        return Err(RpcError::message(
+            "Harness 返回与当前请求不匹配的 JSON-RPC 帧",
+        ));
+    }
+    match (frame.get("result"), frame.get("error")) {
+        (Some(result), None) => Ok(result.clone()),
+        (None, Some(error)) => Err(RpcError::from_error(error)),
+        _ => Err(RpcError::message("Harness 返回无效 JSON-RPC 响应")),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RpcError {
+    message: String,
+    pub code: Option<i64>,
+    pub data: Option<Value>,
+}
+
+impl RpcError {
+    fn message(message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            code: None,
+            data: None,
+        }
+    }
+
+    fn from_error(error: &Value) -> Self {
+        let code = error.get("code").and_then(Value::as_i64);
+        Self {
+            message: format!("rpc error: {}", code.unwrap_or(0)),
+            code,
+            data: error.get("data").cloned(),
+        }
+    }
+
+    pub fn is_method_not_found(&self) -> bool {
+        self.code == Some(-32601)
+    }
+
+    pub fn rejection(&self) -> Option<ApprovalRpcRejection> {
+        let code = self.code?;
+        Some(match code {
+            -32001 => ApprovalRpcRejection::Expired,
+            -32002 => ApprovalRpcRejection::NoLongerActive,
+            -32004 => ApprovalRpcRejection::Decision(
+                self.data
+                    .as_ref()
+                    .and_then(|data| data.get("code"))
+                    .and_then(Value::as_str)
+                    .filter(|text| valid_display_text(text, 64, false))
+                    .unwrap_or("决策无效")
+                    .to_owned(),
+            ),
+            _ => return None,
+        })
+    }
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for RpcError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            code: None,
+            data: None,
+        }
+    }
+}
+
+fn read_frames(
+    mut stdout: impl Read,
+    sender: SyncSender<Result<Value, String>>,
+    notification_sender: SyncSender<Value>,
+) {
+    let mut buffer = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    loop {
+        let count = match stdout.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) => {
+                let _ = sender.send(Err(format!("读取 Harness RPC 失败：{error}")));
+                return;
+            }
+        };
+        for byte in &chunk[..count] {
+            if *byte == b'\n' {
+                if buffer.is_empty() {
+                    continue;
+                }
+                let frame = match serde_json::from_slice::<Value>(&buffer) {
+                    Ok(frame) => frame,
+                    Err(_) => {
+                        let _ = sender.send(Err("Harness 返回无效 JSON-RPC 帧".into()));
+                        return;
+                    }
+                };
+                buffer.clear();
+                let notification_method = frame.get("method").and_then(Value::as_str);
+                if matches!(
+                    notification_method,
+                    Some(
+                        "turn/started"
+                            | "turn/completed"
+                            | "thread/updated"
+                            | "session/error"
+                            | "queue/updated"
+                            | "item/started"
+                            | "agentMessage/delta"
+                            | "item/completed"
+                            | "approval/requested"
+                            | "approval/decided"
+                    )
+                ) && (frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+                    || frame.get("id").is_some()
+                    || !frame.get("params").is_some_and(Value::is_object))
+                {
+                    continue;
+                }
+                match (frame.get("id"), frame.get("method").and_then(Value::as_str)) {
+                    (Some(_), None)
+                        if frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0") =>
+                    {
+                        if sender.send(Ok(frame)).is_err() {
+                            return;
+                        }
+                    }
+                    (None, Some(_)) => {
+                        let recognized = match is_thread_notification(&frame) {
+                            Ok(recognized) => recognized,
+                            Err(error) => {
+                                let _ = sender.send(Err(error));
+                                return;
+                            }
+                        };
+                        if !recognized {
+                            continue;
+                        }
+                        if notification_sender.send(frame).is_err() {
+                            return;
+                        }
+                    }
+                    (Some(_), Some(_))
+                        if frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0") =>
+                    {
+                        if notification_sender.send(frame).is_err() {
+                            return;
+                        }
+                    }
+                    _ => {
+                        let _ = sender.send(Err("Harness 返回无效 JSON-RPC 响应帧".into()));
+                        return;
+                    }
+                }
+            } else {
+                if buffer.len() >= MAX_FRAME_BYTES - 1 {
+                    let _ = sender.send(Err("Harness RPC 帧超过 8 MiB 上限".into()));
+                    return;
+                }
+                buffer.push(*byte);
+            }
+        }
+    }
+    let message = if buffer.is_empty() {
+        "Harness 连接已关闭"
+    } else {
+        "Harness 连接在 JSON-RPC 帧结束前关闭"
+    };
+    let _ = sender.send(Err(message.into()));
+}
+
+fn drain_stderr(mut stderr: impl Read) {
+    let mut chunk = [0_u8; STDERR_CHUNK_BYTES];
+    loop {
+        match stderr.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn forward_turn_events(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.turn_events.len();
+    for _ in 0..pending {
+        let Some(event) = process.turn_events.pop_front() else {
+            break;
+        };
+        match events.try_send(UiEvent::TurnStatus { generation, event }) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::TurnStatus { event, .. })) => {
+                process.turn_events.push_front(event);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
+fn enqueue_stream_delta(events: &mut VecDeque<StreamDelta>, delta: StreamDelta) {
+    if events.len() >= stream::MAX_STREAM_EVENT_QUEUE {
+        events.pop_front();
+    }
+    events.push_back(delta);
+}
+
+fn forward_stream_events(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.stream_events.len();
+    for _ in 0..pending {
+        let Some(delta) = process.stream_events.pop_front() else {
+            break;
+        };
+        match events.try_send(UiEvent::StreamDelta { generation, delta }) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::StreamDelta { delta, .. })) => {
+                process.stream_events.push_front(delta);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
+fn forward_approval_notice_events(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.approval_notice_events.len();
+    for _ in 0..pending {
+        let Some(event) = process.approval_notice_events.pop_front() else {
+            break;
+        };
+        let ui_event = UiEvent::ApprovalNotice {
+            generation,
+            event: event.clone(),
+        };
+        match events.try_send(ui_event) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::ApprovalNotice { event, .. })) => {
+                process.approval_notice_events.push_front(event);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
+fn forward_approval_requests(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.approval_requests.len();
+    for _ in 0..pending {
+        let Some(request) = process.approval_requests.pop_front() else {
+            break;
+        };
+        let ui_event = UiEvent::ApprovalRequested {
+            generation,
+            request: request.clone(),
+        };
+        match events.try_send(ui_event) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::ApprovalRequested { request, .. })) => {
+                process.approval_requests.push_front(request);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
+fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
+    let mut process: Option<HarnessProcess> = None;
+    let mut waker: Option<Waker> = None;
+    let mut generation = 0_u64;
+    let mut archived_filter = false;
+    let mut list_request_id = 0_u64;
+    let mut pending_skills = None;
+    loop {
+        if let Some(event) = pending_skills.take() {
+            match events.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::TrySendError::Full(event)) => pending_skills = Some(event),
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+            }
+            if let Some(waker) = &waker {
+                waker.wake();
+            }
+        }
+        let command = match commands.recv_timeout(Duration::from_millis(100)) {
+            Ok(command) => command,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let mut connection_error = None;
+                if let Some(child) = process.as_mut() {
+                    let watched_thread = child.watched_queue_thread.clone();
+                    let watched_request_id = child.watched_queue_request_id;
+                    let stream_thread = child.watched_stream_thread.clone();
+                    let reconcile_pending = child.stream_reconcile_pending;
+                    match child.drain_notifications() {
+                        Ok(true) => match child.list_threads_page(archived_filter, None) {
+                            Ok(page) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
+                                    generation,
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Ok(page),
+                                });
+                            }
+                            Err(ThreadListError::InvalidPage(message)) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
+                                    generation,
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Err(message),
+                                });
+                            }
+                            Err(ThreadListError::Connection(message)) => {
+                                connection_error = Some(message);
+                            }
+                        },
+                        Ok(false) => {}
+                        Err(error) => {
+                            connection_error = Some(error);
+                        }
+                    }
+                    let mut queue_event_blocked = false;
+                    if let Some(event) = child.pending_queue_event.take() {
+                        match events.try_send(event) {
+                            Ok(()) => {}
+                            Err(mpsc::TrySendError::Full(event)) => {
+                                child.pending_queue_event = Some(event);
+                                queue_event_blocked = true;
+                            }
+                            Err(mpsc::TrySendError::Disconnected(_)) => {
+                                connection_error = Some("原生 UI 事件通道已关闭".into());
+                            }
+                        }
+                    }
+                    if let Some(thread_id) = watched_thread {
+                        if child.queue_refresh_pending && !queue_event_blocked {
+                            child.queue_refresh_pending = false;
+                            let result = child.read_queue(&thread_id);
+                            let event = UiEvent::QueueList {
+                                generation,
+                                thread_id,
+                                request_id: watched_request_id,
+                                result,
+                            };
+                            if let Err(mpsc::TrySendError::Full(event)) = events.try_send(event) {
+                                child.pending_queue_event = Some(event);
+                            }
+                        }
+                    }
+                    if reconcile_pending {
+                        if let Some(thread_id) = stream_thread.as_deref() {
+                            child.stream_state.reset_thread_for_turn_end(thread_id);
+                            child.stream_events.clear();
+                            child.stream_reconcile_pending = false;
+                            let reconcile_event = UiEvent::StreamReconcile {
+                                generation,
+                                thread_id: thread_id.to_owned(),
+                            };
+                            match events.try_send(reconcile_event) {
+                                Ok(()) => {}
+                                Err(mpsc::TrySendError::Full(event)) => {
+                                    child.stream_reconcile_pending = true;
+                                    child.pending_stream_event = Some(event);
+                                }
+                                Err(mpsc::TrySendError::Disconnected(_)) => {
+                                    connection_error = Some("原生 UI 事件通道已关闭".into());
+                                }
+                            }
+                        }
+                    }
+                    if let Err(error) =
+                        forward_turn_events(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
+                    if let Err(error) =
+                        forward_stream_events(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
+                    if let Err(error) =
+                        forward_approval_notice_events(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
+                    if let Err(error) =
+                        forward_approval_requests(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
+                    if let Some(event) = child.pending_stream_event.take() {
+                        match events.try_send(event) {
+                            Ok(()) => {}
+                            Err(mpsc::TrySendError::Full(event)) => {
+                                child.pending_stream_event = Some(event);
+                            }
+                            Err(mpsc::TrySendError::Disconnected(_)) => {
+                                connection_error = Some("原生 UI 事件通道已关闭".into());
+                            }
+                        }
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+                if let Some(error) = connection_error {
+                    process.take();
+                    let _ = events.try_send(UiEvent::State {
+                        generation,
+                        state: ConnectionState::Failed(error),
+                    });
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        match command {
+            WorkerCommand::SetWaker(value) => waker = Some(value),
+            WorkerCommand::Reconnect {
+                archived,
+                request_id,
+            } => {
+                pending_skills = None;
+                generation = generation.wrapping_add(1);
+                archived_filter = archived;
+                list_request_id = request_id;
+                if let Some(mut old) = process.take() {
+                    old.stop();
+                }
+                let _ = events.send(UiEvent::State {
+                    generation,
+                    state: ConnectionState::Starting,
+                });
+                if let Some(waker) = &waker {
+                    waker.wake();
+                }
+                let result = HarnessProcess::spawn()
+                    .map(|child| {
+                        process = Some(child);
+                    })
+                    .map_err(ThreadListError::Connection)
+                    .and_then(|()| process.as_mut().expect("created process").connect(archived));
+                match result {
+                    Ok(page) => {
+                        let _ = events.send(UiEvent::ThreadsFirstPage {
+                            generation,
+                            archived,
+                            request_id,
+                            result: Ok(page),
+                        });
+                    }
+                    Err(error) => {
+                        process.take();
+                        let _ = events.send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error.message().to_owned()),
+                        });
+                    }
+                }
+                if let Some(child) = process.as_mut() {
+                    match child.collect_notifications() {
+                        Ok(()) => {}
+                        Err(error) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                    }
+                }
+                if let Some(child) = process.as_mut() {
+                    let turn_error =
+                        forward_turn_events(child, generation, &events, waker.as_ref()).err();
+                    let stream_error =
+                        forward_stream_events(child, generation, &events, waker.as_ref()).err();
+                    let notice_error =
+                        forward_approval_notice_events(child, generation, &events, waker.as_ref())
+                            .err();
+                    let request_error =
+                        forward_approval_requests(child, generation, &events, waker.as_ref()).err();
+                    if let Some(error) = turn_error
+                        .or(stream_error)
+                        .or(notice_error)
+                        .or(request_error)
+                    {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                }
+                if let Some(waker) = &waker {
+                    waker.wake();
+                }
+            }
+            WorkerCommand::Shutdown => {
+                if let Some(mut child) = process.take() {
+                    child.stop();
+                }
+                let _ = events.send(UiEvent::State {
+                    generation,
+                    state: ConnectionState::Stopped,
+                });
+                break;
+            }
+            WorkerCommand::RefreshThreads {
+                archived,
+                request_id,
+            } => {
+                archived_filter = archived;
+                list_request_id = request_id;
+                if let Some(child) = process.as_mut() {
+                    match child.list_threads_page(archived, None) {
+                        Ok(page) => {
+                            let _ = events.send(UiEvent::ThreadsFirstPage {
+                                generation,
+                                archived,
+                                request_id,
+                                result: Ok(page),
+                            });
+                        }
+                        Err(ThreadListError::InvalidPage(message)) => {
+                            let _ = events.send(UiEvent::ThreadsFirstPage {
+                                generation,
+                                archived,
+                                request_id,
+                                result: Err(message),
+                            });
+                        }
+                        Err(ThreadListError::Connection(message)) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(message),
+                            });
+                        }
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::SetThreadsFilter { archived } => {
+                archived_filter = archived;
+            }
+            WorkerCommand::LoadThreadsPage {
+                archived,
+                cursor,
+                request_id,
+            } => {
+                archived_filter = archived;
+                list_request_id = request_id;
+                if let Some(child) = process.as_mut() {
+                    let result = match child.list_threads_page(archived, Some(&cursor)) {
+                        Ok(page) => Ok(page),
+                        Err(ThreadListError::InvalidPage(message)) => Err(message),
+                        Err(ThreadListError::Connection(message)) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(message),
+                            });
+                            if let Some(waker) = &waker {
+                                waker.wake();
+                            }
+                            continue;
+                        }
+                    };
+                    let _ = events.send(UiEvent::ThreadsPage {
+                        generation,
+                        archived,
+                        cursor,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadThread {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    child.watched_stream_thread = Some(thread_id.clone());
+                    child.stream_reconcile_pending = false;
+                    child.stream_state.reset_thread_for_turn_end(&thread_id);
+                    child.stream_events.clear();
+                    let result = child.read_thread(&thread_id);
+                    let _ = events.send(UiEvent::ThreadDetail {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    match child.drain_notifications() {
+                        Ok(true) => match child.list_threads_page(archived_filter, None) {
+                            Ok(page) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
+                                    generation,
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Ok(page),
+                                });
+                            }
+                            Err(ThreadListError::InvalidPage(message)) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
+                                    generation,
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Err(message),
+                                });
+                            }
+                            Err(ThreadListError::Connection(message)) => {
+                                process.take();
+                                let _ = events.send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Failed(message),
+                                });
+                            }
+                        },
+                        Ok(false) => {}
+                        Err(error) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                    }
+                    if let Some(child) = process.as_mut() {
+                        let turn_error =
+                            forward_turn_events(child, generation, &events, waker.as_ref()).err();
+                        let stream_error =
+                            forward_stream_events(child, generation, &events, waker.as_ref()).err();
+                        if let Some(error) = turn_error.or(stream_error) {
+                            process.take();
+                            let _ = events.try_send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::CreateThread { request_id } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.create_thread();
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadCreated {
+                            generation,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ArchiveThread {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.archive_thread(&thread_id);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadArchived {
+                            generation,
+                            archived: true,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::UnarchiveThread {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.unarchive_thread(&thread_id);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadArchived {
+                            generation,
+                            archived: false,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::RenameThread {
+                thread_id,
+                name,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.rename_thread(&thread_id, &name);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadRenamed {
+                            generation,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::SearchThreads {
+                query,
+                include_archived,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.search_threads(&query, include_archived);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::SearchResults {
+                            generation,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::StartTurn {
+                thread_id,
+                input,
+                client_user_message_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let params = turn_start_params(&thread_id, &input, &client_user_message_id);
+                    let result = child
+                        .request("turn/start", params)
+                        .and_then(|response| parse_turn_start_response(&response));
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::TurnStarted {
+                            generation,
+                            thread_id,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::InterruptTurn {
+                thread_id,
+                turn_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let params = turn_interrupt_params(&thread_id, turn_id.as_deref());
+                    let result = child
+                        .request("turn/interrupt", params)
+                        .and_then(|response| parse_turn_interrupt_response(&response));
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::TurnInterrupted {
+                            generation,
+                            thread_id,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::LoadThreadPage {
+                thread_id,
+                snapshot_id,
+                cursor,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.read_thread_page(&thread_id, &snapshot_id, Some(&cursor));
+                    let _ = events.send(UiEvent::ThreadPage {
+                        generation,
+                        thread_id,
+                        snapshot_id,
+                        request_id,
+                        result,
+                    });
+                    match child.collect_notifications() {
+                        Ok(()) => {
+                            let turn_error =
+                                forward_turn_events(child, generation, &events, waker.as_ref())
+                                    .err();
+                            let stream_error =
+                                forward_stream_events(child, generation, &events, waker.as_ref())
+                                    .err();
+                            let notice_error = forward_approval_notice_events(
+                                child,
+                                generation,
+                                &events,
+                                waker.as_ref(),
+                            )
+                            .err();
+                            let request_error = forward_approval_requests(
+                                child,
+                                generation,
+                                &events,
+                                waker.as_ref(),
+                            )
+                            .err();
+                            if let Some(error) = turn_error
+                                .or(stream_error)
+                                .or(notice_error)
+                                .or(request_error)
+                            {
+                                process.take();
+                                let _ = events.try_send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Failed(error),
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            process.take();
+                            let _ = events.try_send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadQueue {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    child.watch_queue(Some(thread_id.clone()), request_id);
+                    let result = child.read_queue(&thread_id);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::QueueList {
+                            generation,
+                            thread_id,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::RemoveQueue {
+                thread_id,
+                queue_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.remove_queue(&thread_id, &queue_id);
+                    if queue_remove_should_refresh(&result)
+                        && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
+                    {
+                        child.queue_refresh_pending = true;
+                    }
+                    let _ = events.send(UiEvent::QueueRemoved {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::GetQueue {
+                thread_id,
+                queue_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.get_queue(&thread_id, &queue_id);
+                    let _ = events.send(UiEvent::QueueItemRead {
+                        generation,
+                        thread_id,
+                        queue_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::AddQueue {
+                thread_id,
+                input,
+                client_user_message_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.add_queue(&thread_id, &input, &client_user_message_id);
+                    if queue_add_should_refresh(&result)
+                        && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
+                    {
+                        child.queue_refresh_pending = true;
+                    }
+                    let _ = events.send(UiEvent::QueueAdded {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadApprovals {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.read_approvals(&thread_id);
+                    let _ = events.send(UiEvent::Approvals {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::RespondApproval {
+                approval_id,
+                approved,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = classify_respond_result(
+                        child
+                            .respond_approval(&approval_id, approved)
+                            .map_err(|error| (error.code, error.data)),
+                    );
+                    let _ = events.send(UiEvent::ApprovalResponded {
+                        generation,
+                        approval_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadSkills {
+                generation: requested,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or(skills::ReadError::Failed)
+                        .and_then(HarnessProcess::read_skills);
+                    pending_skills = Some(UiEvent::Skills {
+                        generation,
+                        request_id,
+                        result,
+                    });
+                }
+            }
+            WorkerCommand::ReadCapabilities { request_id } => {
+                if let Some(child) = process.as_mut() {
+                    let (config, tools) = child.read_capabilities();
+                    let _ = events.send(UiEvent::Capabilities {
+                        generation,
+                        request_id,
+                        config,
+                        tools,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::UnwatchQueue { request_id } => {
+                if let Some(child) = process.as_mut() {
+                    child.watch_queue(None, request_id);
+                }
+            }
+        }
+    }
+}
+
+fn render_thread_list(
+    ui: &mut Ui<'_>,
+    list: &ThreadList,
+    selected_thread: Option<&str>,
+    turn_states: &HashMap<String, TurnState>,
+    selected: &mut Option<String>,
+    load_more: &mut Option<(bool, String)>,
+    compact: bool,
+) {
+    if list.loading_first {
+        ui.row().gap(8).children(|ui| {
+            ui.spinner();
+            ui.text("正在读取会话…");
+        });
+        return;
+    }
+    if list.rows.is_empty() && list.error.is_none() {
+        ui.text(if list.archived {
+            "暂无已归档会话"
+        } else {
+            "暂无会话"
+        });
+    }
+    if !list.rows.is_empty() {
+        ui.list(list.rows.len())
+            .h_fill()
+            .row_key(|row| list.rows[row].id.clone())
+            .show(|ui, row| {
+                let thread = &list.rows[row];
+                ui.key(thread.id.clone(), |ui| {
+                    let status = turn_states
+                        .get(&thread.id)
+                        .map(|state| format!(" · {}", state.status.label()))
+                        .unwrap_or_default();
+                    let label = if compact && !thread.title.is_empty() {
+                        format!("{}{}", thread.title, status)
+                    } else {
+                        format!("{}  ·  {}{}", thread.title, thread.id, status)
+                    };
+                    let button = ui.button(label);
+                    let button = if selected_thread == Some(thread.id.as_str()) {
+                        button.primary()
+                    } else {
+                        button
+                    };
+                    if button
+                        .aria_label(format!("打开会话 {}", thread.title))
+                        .clicked()
+                    {
+                        *selected = Some(thread.id.clone());
+                    }
+                });
+            });
+    }
+    if let Some(message) = &list.error {
+        ui.alert(message).danger().title("读取会话列表失败");
+    }
+    if let Some(cursor) = &list.next_cursor {
+        if list.rows.len() >= MAX_LOADED_THREADS {
+            ui.text("已达到会话加载上限");
+        } else if ui
+            .button("加载更多")
+            .aria_label("加载更多会话")
+            .loading(list.loading_more)
+            .disabled(list.loading_more || list.refreshing)
+            .clicked()
+            && !list.loading_more
+            && !list.refreshing
+        {
+            *load_more = Some((list.archived, cursor.clone()));
+        }
+    }
+}
+
+fn live_queue_status(queue_state: &QueueState, queue_id: &str) -> Option<QueueStatus> {
+    match queue_state {
+        QueueState::Loaded { snapshot, .. } => snapshot
+            .items
+            .iter()
+            .find(|item| item.id == queue_id)
+            .map(|item| item.status),
+        _ => None,
+    }
+}
+
+fn render_queue_panel(
+    ui: &mut Ui<'_>,
+    queue_state: &QueueState,
+    remove_busy: bool,
+    panel_message: Option<&str>,
+    focus_pending: &mut Option<QueueFocusPending>,
+    get_busy: bool,
+    get_target_id: Option<&str>,
+    get_focus_pending: &mut Option<String>,
+    retry: &mut bool,
+    refresh: &mut bool,
+    start_remove: &mut Option<QueueRemoveTarget>,
+    start_get: &mut Option<QueueGetTarget>,
+) {
+    if let Some(message) = panel_message {
+        ui.alert(message).danger().title("撤回队列消息");
+    }
+    match queue_state {
+        QueueState::Idle => {
+            ui.text("选择会话查看队列");
+        }
+        QueueState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取队列…");
+            });
+        }
+        QueueState::Failed => {
+            ui.alert("队列读取失败").danger();
+            if ui.button("重试").aria_label("重试读取队列").clicked() {
+                *retry = true;
+            }
+        }
+        QueueState::Loaded {
+            snapshot,
+            refreshing,
+            error,
+        } => {
+            ui.text(format!(
+                "{} 项待处理 · 共 {} 项",
+                snapshot.active_items, snapshot.total_items
+            ));
+            ui.text(format!(
+                "排队中 {} · 投递中 {} · 已暂停 {}",
+                snapshot.counts.queued, snapshot.counts.delivering, snapshot.counts.paused
+            ));
+            if snapshot.truncated {
+                ui.text("仅显示部分队列记录");
+            }
+            if *refreshing {
+                ui.text("正在更新队列…");
+            }
+            if error.is_some() {
+                ui.text("更新失败，显示上次读取");
+            }
+            let refresh_response = ui
+                .button("刷新队列")
+                .aria_label("刷新队列")
+                .loading(*refreshing)
+                .disabled(*refreshing)
+                .response();
+            if refresh_response.clicked() && !*refreshing {
+                *refresh = true;
+            }
+            let mut remove_buttons: Vec<(String, cpui::Response)> = Vec::new();
+            let mut view_buttons: Vec<(String, cpui::Response)> = Vec::new();
+            if snapshot.items.is_empty() {
+                ui.text("队列为空");
+            } else {
+                ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                    for item in &snapshot.items {
+                        ui.key(item.id.clone(), |ui| {
+                            ui.text(format!(
+                                "{} · {} · {}",
+                                item.id,
+                                item.kind.label(),
+                                item.status.label()
+                            ));
+                            ui.text(item_preview(&item.input));
+                            if item.input_truncated {
+                                ui.text("正文已截断");
+                                let viewing = get_target_id == Some(item.id.as_str());
+                                let response = ui
+                                    .button("查看正文")
+                                    .aria_label(format!("查看队列消息 {} 的正文", item.id))
+                                    .loading(get_busy && viewing)
+                                    .disabled(get_busy)
+                                    .response();
+                                if response.clicked() && !get_busy {
+                                    *start_get = queue_get_target_for(snapshot, &item.id);
+                                }
+                                view_buttons.push((item.id.clone(), response));
+                            }
+                            if queue_item_removable(item.status) {
+                                let response = ui
+                                    .button("撤回")
+                                    .aria_label(format!("撤回排队消息 {}", item.id))
+                                    .disabled(remove_busy)
+                                    .response();
+                                if response.clicked() && !remove_busy {
+                                    *start_remove = queue_remove_target_for(snapshot, &item.id);
+                                }
+                                remove_buttons.push((item.id.clone(), response));
+                            }
+                        });
+                    }
+                });
+            }
+            if let Some(pending) = focus_pending.take() {
+                let current_ids: Vec<String> =
+                    remove_buttons.iter().map(|(id, _)| id.clone()).collect();
+                let removed_still_present = current_ids.iter().any(|id| id == &pending.removed_id);
+                if let Some(target_id) = queue_focus_after_removal(
+                    &pending.previous_order,
+                    &current_ids,
+                    &pending.removed_id,
+                ) {
+                    if let Some((_, response)) =
+                        remove_buttons.iter().find(|(id, _)| *id == target_id)
+                    {
+                        ui.focus(response);
+                    } else {
+                        *focus_pending = Some(pending);
+                    }
+                } else if !removed_still_present {
+                    ui.focus(&refresh_response);
+                } else {
+                    *focus_pending = Some(pending);
+                }
+            }
+            if let Some(pending_id) = get_focus_pending.take() {
+                if let Some((_, response)) = view_buttons.iter().find(|(id, _)| *id == pending_id) {
+                    ui.focus(response);
+                } else {
+                    ui.focus(&refresh_response);
+                }
+            }
+        }
+    }
+}
+
+fn render_queue_remove_dialog(
+    ui: &mut Ui<'_>,
+    target: &QueueRemoveTarget,
+    live_status: Option<QueueStatus>,
+    busy: bool,
+    message: Option<&str>,
+) -> Option<bool> {
+    let live_available = live_status.is_some_and(queue_item_removable);
+    let mut confirm = false;
+    let mut cancelled = false;
+    let shown = ui
+        .dialog("queue-remove")
+        .title("撤回排队消息")
+        .children(|ui| {
+            let status_text = live_status
+                .map(QueueStatus::label)
+                .unwrap_or("已不在当前列表");
+            ui.text(format!("{} · {}", target.kind.label(), status_text));
+            ui.text("撤回后这条消息不会再投递，正文也不会自动恢复。");
+            ui.text(target.input.clone());
+            if target.input_truncated {
+                ui.text("列表只显示前 600 字符；撤回的是内核保存的完整消息。");
+            }
+            if live_status.is_none() {
+                ui.text("这条消息已不在队列中；可能已被投递或撤回。");
+            } else if !live_available {
+                ui.text(format!(
+                    "这条消息{}，已无法撤回。",
+                    live_status.expect("checked above").label()
+                ));
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                let cancel_button = ui.button("取消").disabled(busy).response();
+                let confirm_button = ui
+                    .button(if busy {
+                        "正在撤回…"
+                    } else {
+                        "确认撤回"
+                    })
+                    .danger()
+                    .loading(busy)
+                    .disabled(busy || !live_available)
+                    .response();
+                ui.focus_on_open(&cancel_button);
+                if cancel_button.clicked() && !busy {
+                    ui.close_dialog("queue-remove");
+                    cancelled = true;
+                }
+                if confirm_button.clicked() && !busy && live_available {
+                    confirm = true;
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("queue-remove") {
+        cancelled = true;
+    }
+    if cancelled {
+        Some(false)
+    } else if confirm {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn render_queue_get_dialog(
+    ui: &mut Ui<'_>,
+    target: &QueueGetTarget,
+    detail: Option<&QueueItemDetail>,
+    busy: bool,
+    error: Option<&str>,
+) -> bool {
+    let mut closed = false;
+    let shown = ui
+        .dialog("queue-get")
+        .title("查看队列消息正文")
+        .children(|ui| {
+            let (kind, status) = detail
+                .map(|detail| (detail.kind, detail.status))
+                .unwrap_or((target.kind, target.status));
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .children(|ui| {
+                    ui.text(format!("{} · {}", kind.label(), status.label()));
+                    let close_button = ui.button("关闭").aria_label("关闭正文").response();
+                    ui.focus_on_open(&close_button);
+                    if close_button.clicked() {
+                        ui.close_dialog("queue-get");
+                        closed = true;
+                    }
+                });
+            match detail {
+                Some(detail) => {
+                    ui.scroll().w_fill().max_h(420).children(|ui| {
+                        ui.text(detail.input.as_str()).selectable();
+                    });
+                    if detail.input_truncated {
+                        ui.text("内核返回的正文仍超过上限，已截断。");
+                    }
+                }
+                None => {
+                    ui.scroll().w_fill().max_h(420).children(|ui| {
+                        ui.text(target.preview.as_str()).selectable();
+                    });
+                    if busy {
+                        ui.row().gap(8).children(|ui| {
+                            ui.spinner();
+                            ui.text("正在读取正文…");
+                        });
+                    }
+                }
+            }
+            if let Some(message) = error {
+                ui.alert(message).danger();
+            }
+        });
+    if shown.is_none() && ui.dialog_dismissed("queue-get") {
+        closed = true;
+    }
+    closed
+}
+
+fn render_search_panel(
+    ui: &mut Ui<'_>,
+    search: &mut SearchState,
+    contains_thread: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    ui.text_input(&mut search.query)
+        .placeholder("输入关键词搜索会话内容")
+        .submitted();
+    if ui
+        .button("搜索")
+        .aria_label("搜索会话内容")
+        .loading(search.searching)
+        .disabled(search.searching || !search_query_valid(&search.query))
+        .clicked()
+        && search_query_valid(&search.query)
+        && !search.searching
+    {
+        search.pending_query = Some(search.query.trim().to_owned());
+    }
+    if let Some(message) = &search.error {
+        ui.alert(message).danger().title("搜索失败");
+    }
+    if search.click_miss {
+        ui.text("该会话不在当前列表，请刷新会话列表后再试");
+    }
+    match &search.results {
+        None => {
+            if search.searching {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在搜索…");
+                });
+            } else {
+                ui.text("输入关键词搜索历史会话内容");
+            }
+        }
+        Some(results) => {
+            if results.truncated {
+                ui.text("仅显示部分结果");
+            }
+            if results.matches.is_empty() {
+                ui.text("未找到匹配的会话内容");
+            } else {
+                let mut opened = None;
+                ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                    for item in &results.matches {
+                        ui.key(item.item_id.clone(), |ui| {
+                            let title = if item.thread_title.is_empty() {
+                                "未命名会话".to_owned()
+                            } else {
+                                item.thread_title.clone()
+                            };
+                            let branch = match item.on_branch {
+                                Some(true) => "",
+                                Some(false) => " · 其他分支",
+                                None => "",
+                            };
+                            ui.text(format!(
+                                "{} · {} · {}{}",
+                                title,
+                                item.role.label(),
+                                item.snippet,
+                                branch
+                            ));
+                            if ui
+                                .button("打开会话")
+                                .aria_label(format!("打开会话 {}", title))
+                                .clicked()
+                            {
+                                if contains_thread(&item.thread_id) {
+                                    opened = Some(item.thread_id.clone());
+                                } else {
+                                    search.click_miss = true;
+                                }
+                            }
+                        });
+                    }
+                });
+                return opened;
+            }
+        }
+    }
+    None
+}
+
+fn render_capabilities_panel(ui: &mut Ui<'_>, state: &CapabilityState, refresh: &mut bool) {
+    let refreshing = matches!(
+        state,
+        CapabilityState::Loaded {
+            refreshing: true,
+            ..
+        }
+    );
+    if ui
+        .button("刷新运行能力")
+        .aria_label("刷新运行能力")
+        .loading(refreshing)
+        .clicked()
+        && !refreshing
+    {
+        *refresh = true;
+    }
+    match state {
+        CapabilityState::Idle => {
+            ui.text("读取本机配置与工具清单");
+        }
+        CapabilityState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取运行能力…");
+            });
+        }
+        CapabilityState::Failed(message) => {
+            ui.alert(message).danger().title("读取运行能力失败");
+            if ui.button("重试").aria_label("重试读取运行能力").clicked() {
+                *refresh = true;
+            }
+        }
+        CapabilityState::Loaded {
+            snapshot,
+            refreshing,
+            error,
+        } => {
+            if *refreshing {
+                ui.text("正在更新运行能力…");
+            }
+            if let Some(message) = error {
+                ui.alert(message).danger().title("更新失败，显示上次读取");
+            }
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                match (&snapshot.config, snapshot.config_unsupported) {
+                    (Some(config), _) => {
+                        render_config_summary(ui, config);
+                    }
+                    (None, true) => {
+                        ui.text("当前内核不支持配置读取");
+                    }
+                    (None, false) => {
+                        ui.text("配置读取不可用");
+                    }
+                }
+                ui.separator();
+                match (&snapshot.tools, snapshot.tools_unsupported) {
+                    (Some(tools), _) if tools.is_empty() => {
+                        ui.text("内核未声明可用工具");
+                    }
+                    (Some(tools), _) => {
+                        for tool in tools {
+                            ui.key(tool.name.clone(), |ui| {
+                                ui.text(format!("{} · {}", tool.name, tool.access_label()));
+                                if !tool.description.is_empty() {
+                                    ui.text(&tool.description);
+                                }
+                                if let Some(mode) = &tool.execution_mode {
+                                    ui.text(if mode == "sequential" {
+                                        "串行"
+                                    } else {
+                                        "并行"
+                                    });
+                                }
+                            });
+                        }
+                    }
+                    (None, true) => {
+                        ui.text("当前内核不支持工具清单");
+                    }
+                    (None, false) => {
+                        ui.text("工具清单读取不可用");
+                    }
+                }
+            });
+        }
+    }
+}
+
+impl ToolSummary {
+    fn access_label(&self) -> &'static str {
+        if self.requires_approval {
+            "需要批准"
+        } else if self.read_only {
+            "只读"
+        } else {
+            "无需批准"
+        }
+    }
+}
+
+fn render_config_summary(ui: &mut Ui<'_>, config: &ConfigSummary) {
+    if let Some(provider) = &config.provider {
+        ui.text(format!("线路：{provider}"));
+    }
+    if let Some(model) = &config.model {
+        ui.text(format!("模型：{model}"));
+    }
+    if let Some(disabled) = config.model_calls_disabled {
+        ui.text(if disabled {
+            "模型调用：进程已禁用"
+        } else {
+            "模型调用：未由进程禁用"
+        });
+    }
+    if let Some(value) = config.parallel_threads {
+        ui.text(format!("并发会话：{value}"));
+    }
+    if let Some(value) = config.max_retained_turns {
+        ui.text(format!("保留回合：{value}"));
+    }
+    if let Some(value) = config.max_model_requests {
+        ui.text(format!("并发模型请求：{value}"));
+    }
+    if let Some(value) = config.context_window {
+        ui.text(format!("上下文窗口：{value}"));
+    }
+    if let Some(value) = config.max_output_tokens {
+        ui.text(format!("最大输出 token：{value}"));
+    }
+    if config.capacity_is_estimate == Some(true) {
+        ui.text("模型容量为估算值");
+    }
+    if !config.reasoning_efforts.is_empty() {
+        ui.text(format!("推理档位：{}", config.reasoning_efforts.join("、")));
+    }
+    if let Some(enabled) = config.compaction_enabled {
+        let label = if enabled { "启用" } else { "关闭" };
+        let trigger = config
+            .compaction_trigger_percent
+            .map(|value| format!(" · 触发 {value}%"))
+            .unwrap_or_default();
+        let keep = config
+            .compaction_keep_recent_tokens
+            .map(|value| format!(" · 保留 {value} token"))
+            .unwrap_or_default();
+        ui.text(format!("自动压缩：{label}{trigger}{keep}"));
+    }
+    if let Some(source) = &config.compaction_source {
+        let label = match source.as_str() {
+            "environment" => "环境",
+            "stored" => "已保存",
+            "default" => "默认",
+            _ => "显式配置",
+        };
+        ui.text(format!("压缩策略来源：{label}"));
+    }
+    if let Some(policy) = &config.approval_policy {
+        let label = if policy == "each-consequential-call" {
+            "每次重要调用"
+        } else {
+            "其他策略"
+        };
+        let timeout = config
+            .approval_timeout_seconds
+            .map(|value| format!(" · {value} 秒超时"))
+            .unwrap_or_default();
+        ui.text(format!("审批策略：{label}{timeout}"));
+    }
+}
+
+fn item_preview(input: &str) -> String {
+    const PREVIEW_CHARS: usize = 160;
+    let mut preview: String = input.chars().take(PREVIEW_CHARS).collect();
+    if input.chars().count() > PREVIEW_CHARS {
+        preview.push('…');
+    }
+    preview
+}
+
+fn render_detail(
+    ui: &mut Ui<'_>,
+    detail_state: &DetailState,
+    turn_state: Option<&TurnState>,
+    load_more: &mut Option<(String, String, String)>,
+    stream_drafts: Option<&HashMap<String, StreamDraft>>,
+    approvals: Option<&ApprovalState>,
+    refresh_approvals: &mut bool,
+    now: i64,
+    desk: Option<(&mut ApprovalDesk, &Option<String>, &Option<String>)>,
+    respond: &mut Option<(String, bool)>,
+    composer: Option<&mut ComposerState>,
+    archive: Option<(&mut Option<String>, bool)>,
+    rename: Option<(
+        &mut Option<String>,
+        &mut Option<String>,
+        &mut String,
+        &mut Option<String>,
+    )>,
+) {
+    match detail_state {
+        DetailState::Idle => {
+            ui.text("选择会话查看只读历史");
+        }
+        DetailState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取会话…");
+            });
+        }
+        DetailState::Failed(message) => {
+            ui.alert(message).danger().title("读取会话失败");
+        }
+        DetailState::Loaded {
+            detail,
+            loading_more,
+            error,
+        } => {
+            ui.heading(&detail.title);
+            if let Some(turn) = turn_state {
+                ui.text(format!("回合状态：{}", turn.status.label()));
+            }
+            ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                if detail.items.is_empty() {
+                    ui.text("此会话暂无可显示条目");
+                }
+                for item in &detail.items {
+                    ui.key(item.id.clone(), |ui| {
+                        ui.text(&item.label);
+                        ui.text(&item.text);
+                    });
+                }
+                if detail.truncated {
+                    ui.text("较早或较长的内容已省略");
+                }
+                if let Some(drafts) = stream_drafts {
+                    for (item_id, draft) in drafts {
+                        ui.key(format!("stream-{item_id}"), |ui| {
+                            ui.text("助手（正在生成）");
+                            ui.text(&draft.text);
+                            if draft.truncated {
+                                ui.text("内容较长已截断");
+                            }
+                        });
+                    }
+                }
+                if let Some(message) = error {
+                    ui.alert(message).danger().title("读取部分历史失败");
+                }
+                if let Some(cursor) = &detail.next_cursor {
+                    if ui
+                        .button("加载更多")
+                        .aria_label("加载更多会话历史")
+                        .loading(*loading_more)
+                        .clicked()
+                        && !*loading_more
+                    {
+                        *load_more = Some((
+                            detail.id.clone(),
+                            detail.snapshot_id.clone(),
+                            cursor.clone(),
+                        ));
+                    }
+                }
+            });
+            if let Some((desk_state, desk_message, in_flight)) = desk {
+                desk_state.expire(now);
+                if let Some(message) = desk_message {
+                    ui.alert(message).title("审批裁决");
+                }
+                for request in desk_state.pending() {
+                    let locked = in_flight.is_some();
+                    let busy = in_flight.as_deref() == Some(request.approval_id.as_str());
+                    ui.key(format!("desk-{}", request.approval_id), |ui| {
+                        ui.text(&request.tool_name);
+                        if !request.summary.is_empty() {
+                            ui.text(&request.summary);
+                        }
+                        ui.text(deadline_label(request.deadline, now));
+                        if request.consequential {
+                            ui.badge("重要").warning();
+                        }
+                        let approved_clicked = ui
+                            .button("批准")
+                            .aria_label("批准该操作")
+                            .disabled(locked && !busy)
+                            .loading(busy)
+                            .clicked();
+                        let rejected_clicked = ui
+                            .button("拒绝")
+                            .aria_label("拒绝该操作")
+                            .disabled(locked && !busy)
+                            .loading(busy)
+                            .clicked();
+                        if approved_clicked && !locked {
+                            *respond = Some((request.approval_id.clone(), true));
+                        }
+                        if rejected_clicked && !locked {
+                            *respond = Some((request.approval_id.clone(), false));
+                        }
+                    });
+                }
+            }
+            if let Some(approval_state) = approvals {
+                match approval_state {
+                    ApprovalState::Idle => {}
+                    ApprovalState::Loaded { list, error, .. } => {
+                        if list.approvals.is_empty() {
+                            match error {
+                                Some(message) => {
+                                    ui.alert(message).danger().title("待审批读取失败");
+                                }
+                                None => {
+                                    ui.text("暂无待审批操作");
+                                }
+                            }
+                        } else if list.truncated {
+                            ui.badge("已截断").warning();
+                        }
+                    }
+                }
+                if ui.button("刷新审批").aria_label("刷新待审批列表").clicked() {
+                    *refresh_approvals = true;
+                }
+            }
+            if let Some(composer) = composer {
+                let running = turn_state.is_some_and(|turn| turn.status == TurnStatus::Running);
+                let can_send = !composer.input.trim().is_empty() && !composer.sending;
+                let submitted = ui
+                    .text_input(&mut composer.input)
+                    .placeholder(if running {
+                        "输入消息，Enter 排队"
+                    } else {
+                        "输入消息，Enter 发送"
+                    })
+                    .submitted();
+                let send_label = if running { "排队" } else { "发送" };
+                let send_clicked = ui
+                    .button(send_label)
+                    .aria_label(if running {
+                        "排队发送消息"
+                    } else {
+                        "发送消息"
+                    })
+                    .disabled(!can_send)
+                    .loading(composer.sending)
+                    .clicked();
+                let stop_clicked = if running {
+                    ui.button("停止")
+                        .aria_label("停止当前回合")
+                        .disabled(composer.interrupting)
+                        .loading(composer.interrupting)
+                        .clicked()
+                } else {
+                    false
+                };
+                if (submitted || send_clicked) && can_send {
+                    composer.pending_send = Some(composer.input.trim().to_owned());
+                }
+                if stop_clicked && running && !composer.interrupting {
+                    composer.pending_interrupt = true;
+                }
+                if let Some(message) = &composer.error {
+                    ui.alert(message).title("发送提示");
+                }
+            }
+            if let Some((pending_archive, archived_view)) = archive {
+                let running = turn_state.is_some_and(|turn| turn.status == TurnStatus::Running);
+                let label = if archived_view {
+                    "恢复会话"
+                } else {
+                    "归档会话"
+                };
+                if ui
+                    .button(label)
+                    .aria_label(label)
+                    .loading(pending_archive.is_some())
+                    .disabled(pending_archive.is_some() || (!archived_view && running))
+                    .clicked()
+                    && pending_archive.is_none()
+                {
+                    *pending_archive = Some(label.to_owned());
+                }
+            }
+            if let Some((pending_rename, editing, input, error)) = rename {
+                if editing.is_none() {
+                    if ui
+                        .button("重命名会话")
+                        .aria_label("重命名会话")
+                        .loading(pending_rename.is_some())
+                        .disabled(pending_rename.is_some())
+                        .clicked()
+                        && pending_rename.is_none()
+                    {
+                        *editing = Some(String::new());
+                        *input = detail.title.clone();
+                        *error = None;
+                    }
+                } else {
+                    ui.text_input(input).placeholder("输入会话名称");
+                    let save = ui
+                        .button("保存")
+                        .aria_label("保存会话名称")
+                        .loading(pending_rename.is_some())
+                        .disabled(pending_rename.is_some() || !rename_name_valid(input))
+                        .clicked();
+                    let cancel = ui
+                        .button("取消")
+                        .aria_label("取消重命名")
+                        .disabled(pending_rename.is_some())
+                        .clicked();
+                    if save && rename_name_valid(input) && pending_rename.is_none() {
+                        *pending_rename = Some(input.trim().to_owned());
+                    }
+                    if cancel && pending_rename.is_none() {
+                        *editing = None;
+                        input.clear();
+                        *error = None;
+                    }
+                }
+                if let Some(message) = error {
+                    ui.alert(message).title("重命名会话");
+                }
+            }
+        }
+    }
+}
+
+struct NativeApp {
+    state: ConnectionState,
+    lists: ThreadLists,
+    commands: SyncSender<WorkerCommand>,
+    events: Receiver<UiEvent>,
+    initialized: bool,
+    selected_thread: Option<String>,
+    detail: DetailState,
+    generation: u64,
+    request_id: u64,
+    list_request_id: u64,
+    turn_states: HashMap<String, TurnState>,
+    queue_state: QueueState,
+    approval_state: ApprovalState,
+    approval_request_id: u64,
+    approval_refresh: bool,
+    view: WorkbenchView,
+    skills: skills::Panel,
+    queue_request_id: u64,
+    queue_remove_target: Option<QueueRemoveTarget>,
+    queue_remove_busy: bool,
+    queue_remove_message: Option<String>,
+    queue_remove_order: Vec<String>,
+    queue_remove_request_id: u64,
+    queue_focus_pending: Option<QueueFocusPending>,
+    queue_get_target: Option<QueueGetTarget>,
+    queue_get_detail: Option<QueueItemDetail>,
+    queue_get_busy: bool,
+    queue_get_error: Option<String>,
+    queue_get_request_id: u64,
+    queue_get_focus_pending: Option<String>,
+    queue_add_request_id: u64,
+    capability_state: CapabilityState,
+    capability_request_id: u64,
+    worker: Option<JoinHandle<()>>,
+    stream_drafts: HashMap<String, HashMap<String, StreamDraft>>,
+    composer: ComposerState,
+    notifications: Option<Notifications>,
+    notice_book: ApprovalNoticeBook,
+    pending_notice_thread: Option<String>,
+    approval_desk: ApprovalDesk,
+    approval_respond_in_flight: Option<String>,
+    approval_desk_message: Option<String>,
+    creating_thread: bool,
+    create_request_id: u64,
+    create_error: Option<String>,
+    archiving: Option<String>,
+    archive_request_id: u64,
+    archive_error: Option<String>,
+    renaming: Option<String>,
+    rename_request_id: u64,
+    rename_error: Option<String>,
+    rename_editing: Option<String>,
+    rename_input: String,
+    search: SearchState,
+    search_request_id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamDraft {
+    text: String,
+    truncated: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ComposerState {
+    input: String,
+    sending: bool,
+    error: Option<String>,
+    pending_send: Option<String>,
+    client_user_message_id: Option<String>,
+    interrupting: bool,
+    pending_interrupt: bool,
+    turn_id: Option<String>,
+}
+
+impl NativeApp {
+    fn new() -> Self {
+        let (command_tx, command_rx) = mpsc::sync_channel(WORKER_COMMAND_CAPACITY);
+        let (event_tx, event_rx) = mpsc::sync_channel(WORKER_COMMAND_CAPACITY);
+        let worker = thread::Builder::new()
+            .name("harness-host".into())
+            .spawn(move || worker(command_rx, event_tx))
+            .expect("启动 Harness 宿主线程");
+        Self {
+            state: ConnectionState::Starting,
+            lists: ThreadLists::new(),
+            commands: command_tx,
+            events: event_rx,
+            initialized: false,
+            selected_thread: None,
+            detail: DetailState::Idle,
+            generation: 0,
+            request_id: 0,
+            list_request_id: 0,
+            turn_states: HashMap::new(),
+            queue_state: QueueState::Idle,
+            approval_state: ApprovalState::Idle,
+            approval_request_id: 0,
+            approval_refresh: false,
+            view: WorkbenchView::History,
+            skills: skills::Panel::default(),
+            queue_request_id: 0,
+            queue_remove_target: None,
+            queue_remove_busy: false,
+            queue_remove_message: None,
+            queue_remove_order: Vec::new(),
+            queue_remove_request_id: 0,
+            queue_focus_pending: None,
+            queue_get_target: None,
+            queue_get_detail: None,
+            queue_get_busy: false,
+            queue_get_error: None,
+            queue_get_request_id: 0,
+            queue_get_focus_pending: None,
+            queue_add_request_id: 0,
+            capability_state: CapabilityState::Idle,
+            capability_request_id: 0,
+            worker: Some(worker),
+            stream_drafts: HashMap::new(),
+            composer: ComposerState::default(),
+            notifications: None,
+            notice_book: ApprovalNoticeBook::default(),
+            pending_notice_thread: None,
+            approval_desk: ApprovalDesk::default(),
+            approval_respond_in_flight: None,
+            approval_desk_message: None,
+            creating_thread: false,
+            create_request_id: 0,
+            create_error: None,
+            archiving: None,
+            archive_request_id: 0,
+            archive_error: None,
+            renaming: None,
+            rename_request_id: 0,
+            rename_error: None,
+            rename_editing: None,
+            rename_input: String::new(),
+            search: SearchState::default(),
+            search_request_id: 0,
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.queue_request_id = self.queue_request_id.wrapping_add(1);
+        self.reset_queue_remove();
+        self.reset_queue_get();
+        self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
+        self.composer.sending = false;
+        self.composer.pending_send = None;
+        self.composer.client_user_message_id = None;
+        self.capability_request_id = self.capability_request_id.wrapping_add(1);
+        self.approval_request_id = self.approval_request_id.wrapping_add(1);
+        self.selected_thread = None;
+        self.detail = DetailState::Idle;
+        self.queue_state = QueueState::Idle;
+        self.approval_state = ApprovalState::Idle;
+        self.approval_refresh = false;
+        self.capability_state = CapabilityState::Idle;
+        self.stream_drafts.clear();
+        self.notice_book.clear();
+        self.approval_desk.clear();
+        self.approval_respond_in_flight = None;
+        self.approval_desk_message = None;
+        self.creating_thread = false;
+        self.create_error = None;
+        self.archiving = None;
+        self.archive_error = None;
+        self.renaming = None;
+        self.rename_error = None;
+        self.rename_editing = None;
+        self.rename_input.clear();
+        self.search.searching = false;
+        if let Some(notifications) = &self.notifications {
+            notifications.clear();
+        }
+        let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
+            request_id: self.queue_request_id,
+        });
+    }
+
+    fn select_thread(&mut self, thread_id: String) {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.queue_request_id = self.queue_request_id.wrapping_add(1);
+        self.reset_queue_remove();
+        self.reset_queue_get();
+        self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
+        self.composer.sending = false;
+        self.composer.pending_send = None;
+        self.composer.client_user_message_id = None;
+        self.approval_request_id = self.approval_request_id.wrapping_add(1);
+        let request_id = self.request_id;
+        let queue_request_id = self.queue_request_id;
+        let approval_request_id = self.approval_request_id;
+        self.selected_thread = Some(thread_id.clone());
+        self.queue_state = QueueState::Loading;
+        self.approval_state = ApprovalState::Idle;
+        self.approval_refresh = false;
+        self.stream_drafts.remove(&thread_id);
+        self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
+            thread_id: thread_id.clone(),
+            request_id,
+        }) {
+            Ok(()) => DetailState::Loading,
+            Err(mpsc::TrySendError::Full(_)) => {
+                DetailState::Failed("会话读取繁忙，请稍后重试".into())
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
+            }
+        };
+        let queue_result = self.commands.try_send(WorkerCommand::ReadQueue {
+            thread_id: thread_id.clone(),
+            request_id: queue_request_id,
+        });
+        if queue_result.is_err() {
+            self.queue_state = QueueState::Failed;
+        }
+        let approvals_result = self.commands.try_send(WorkerCommand::ReadApprovals {
+            thread_id: thread_id.clone(),
+            request_id: approval_request_id,
+        });
+        if approvals_result.is_err() {
+            self.approval_state = ApprovalState::Loaded {
+                list: ApprovalList {
+                    approvals: Vec::new(),
+                    truncated: false,
+                    thread_counts: Vec::new(),
+                },
+                error: Some("审批读取繁忙，请稍后重试".into()),
+            };
+        }
+    }
+
+    fn reset_queue_remove(&mut self) {
+        self.queue_remove_request_id = self.queue_remove_request_id.wrapping_add(1);
+        self.queue_remove_target = None;
+        self.queue_remove_busy = false;
+        self.queue_remove_message = None;
+        self.queue_remove_order.clear();
+        self.queue_focus_pending = None;
+    }
+
+    fn reset_queue_get(&mut self) {
+        self.queue_get_request_id = self.queue_get_request_id.wrapping_add(1);
+        self.queue_get_target = None;
+        self.queue_get_detail = None;
+        self.queue_get_busy = false;
+        self.queue_get_error = None;
+        self.queue_get_focus_pending = None;
+    }
+
+    fn close_queue_get(&mut self) -> Option<String> {
+        let closed_id = self.queue_get_target.take().map(|target| target.id);
+        self.queue_get_request_id = self.queue_get_request_id.wrapping_add(1);
+        self.queue_get_detail = None;
+        self.queue_get_busy = false;
+        self.queue_get_error = None;
+        closed_id
+    }
+}
+
+impl App for NativeApp {
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        if !self.initialized {
+            self.initialized = true;
+            self.notifications = match Notifications::new("BOSS Harness", app.waker()) {
+                Ok(notifications) => Some(notifications),
+                Err(_) => None,
+            };
+            let _ = self.commands.try_send(WorkerCommand::SetWaker(app.waker()));
+            self.list_request_id = self.list_request_id.wrapping_add(1);
+            let request_id = self.list_request_id;
+            let archived = self.lists.show_archived;
+            let _ = self.commands.try_send(WorkerCommand::Reconnect {
+                archived,
+                request_id,
+            });
+        }
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                UiEvent::State { generation, state } => {
+                    if generation < self.generation {
+                        continue;
+                    }
+                    if generation != self.generation || !matches!(state, ConnectionState::Ready) {
+                        self.skills.reset();
+                    }
+                    let failed_queue_get_target =
+                        if matches!(state, ConnectionState::Failed(_) | ConnectionState::Stopped) {
+                            self.queue_get_target.clone()
+                        } else {
+                            None
+                        };
+                    self.generation = generation;
+                    if matches!(
+                        state,
+                        ConnectionState::Starting
+                            | ConnectionState::Failed(_)
+                            | ConnectionState::Stopped
+                    ) {
+                        self.turn_states.clear();
+                        self.clear_selection();
+                        let show_archived = self.lists.show_archived;
+                        self.lists.reset(show_archived);
+                    }
+                    if let Some(target) = failed_queue_get_target {
+                        self.queue_get_target = Some(target);
+                        self.queue_get_error = Some(QUEUE_GET_UNCONFIRMED.to_owned());
+                    }
+                    self.state = state;
+                }
+                UiEvent::ThreadsFirstPage {
+                    generation,
+                    archived,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation || request_id != self.list_request_id {
+                        continue;
+                    }
+                    match result {
+                        Ok(page) => {
+                            let list = self.lists.get_mut(archived);
+                            if let Err(message) = apply_threads_first_page(list, page) {
+                                fail_threads_page(list, message.clone());
+                                if matches!(self.state, ConnectionState::Starting) {
+                                    self.state = ConnectionState::Failed(message);
+                                }
+                                continue;
+                            }
+                            self.state = ConnectionState::Ready;
+                            self.turn_states
+                                .retain(|thread_id, _| self.lists.contains_thread(thread_id));
+                            if archived == self.lists.show_archived
+                                && !selection_in_list(
+                                    self.selected_thread.as_deref(),
+                                    self.lists.active(),
+                                )
+                            {
+                                self.clear_selection();
+                            }
+                        }
+                        Err(message) => {
+                            if matches!(self.state, ConnectionState::Starting) {
+                                self.state = ConnectionState::Failed(message);
+                            } else {
+                                fail_threads_page(self.lists.get_mut(archived), message);
+                            }
+                        }
+                    }
+                }
+                UiEvent::ThreadsPage {
+                    generation,
+                    archived,
+                    cursor,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation || request_id != self.list_request_id {
+                        continue;
+                    }
+                    let list = self.lists.get_mut(archived);
+                    if list.pending_cursor.as_deref() != Some(cursor.as_str()) {
+                        continue;
+                    }
+                    match result {
+                        Ok(page) => {
+                            if let Err(message) = append_thread_rows(list, archived, &cursor, page)
+                            {
+                                fail_threads_page(list, message);
+                            }
+                        }
+                        Err(message) => fail_threads_page(list, message),
+                    }
+                }
+                UiEvent::ThreadDetail {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if accepts_event(generation, self.generation, request_id, self.request_id)
+                        && self.selected_thread.as_deref() == Some(&thread_id)
+                    {
+                        self.detail = match result {
+                            Ok(detail) => DetailState::Loaded {
+                                detail,
+                                loading_more: false,
+                                error: None,
+                            },
+                            Err(error) => DetailState::Failed(error),
+                        };
+                    }
+                }
+                UiEvent::ThreadCreated {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.create_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.creating_thread = false;
+                    match result {
+                        Ok(created) => {
+                            self.create_error = None;
+                            if self.lists.show_archived {
+                                self.create_error =
+                                    Some("已归档筛选下不显示新建会话，请切回会话列表".into());
+                                continue;
+                            }
+                            let inserted = {
+                                let list = self.lists.get_mut(false);
+                                insert_created_thread(
+                                    &mut list.rows,
+                                    created.clone(),
+                                    MAX_LOADED_THREADS,
+                                )
+                            };
+                            if inserted {
+                                self.clear_selection();
+                                self.turn_states.clear();
+                                self.select_thread(created.id);
+                            }
+                        }
+                        Err(error) => {
+                            self.create_error = Some(thread_start_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::ThreadArchived {
+                    generation,
+                    archived,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.archive_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.archiving = None;
+                    match result {
+                        Ok(row) => {
+                            self.archive_error = None;
+                            let removed = {
+                                let list = self.lists.get_mut(archived);
+                                remove_thread_row(&mut list.rows, &row.id)
+                            };
+                            if removed {
+                                self.clear_selection();
+                                self.turn_states.clear();
+                            } else {
+                                self.archive_error = Some("会话不在当前列表，已为你刷新".into());
+                            }
+                            self.list_request_id = self.list_request_id.wrapping_add(1);
+                            let list_request_id = self.list_request_id;
+                            let sent = self
+                                .commands
+                                .try_send(WorkerCommand::RefreshThreads {
+                                    archived,
+                                    request_id: list_request_id,
+                                })
+                                .is_ok();
+                            let list = self.lists.get_mut(archived);
+                            if sent {
+                                list.refreshing = true;
+                                list.error = None;
+                            } else {
+                                list.error = Some("刷新队列繁忙，请稍后重试".into());
+                            }
+                        }
+                        Err(error) => {
+                            let text = if archived {
+                                archive_error_text(&error)
+                            } else {
+                                unarchive_error_text(&error)
+                            };
+                            self.archive_error = Some(text.to_owned());
+                        }
+                    }
+                }
+                UiEvent::ThreadRenamed {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.rename_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.renaming = None;
+                    match result {
+                        Ok(row) => {
+                            self.rename_error = None;
+                            self.rename_editing = None;
+                            self.rename_input.clear();
+                            let updated = {
+                                let list = self.lists.get_mut(self.lists.show_archived);
+                                update_thread_title(&mut list.rows, &row.id, &row.title)
+                            };
+                            if !updated {
+                                self.rename_error = Some("会话不在当前列表，已为你刷新".into());
+                            }
+                            if let DetailState::Loaded { detail, .. } = &mut self.detail {
+                                if detail.id == row.id {
+                                    detail.title = row.title.clone();
+                                }
+                            }
+                            self.list_request_id = self.list_request_id.wrapping_add(1);
+                            let list_request_id = self.list_request_id;
+                            let archived = self.lists.show_archived;
+                            let sent = self
+                                .commands
+                                .try_send(WorkerCommand::RefreshThreads {
+                                    archived,
+                                    request_id: list_request_id,
+                                })
+                                .is_ok();
+                            let list = self.lists.get_mut(archived);
+                            if sent {
+                                list.refreshing = true;
+                                list.error = None;
+                            } else {
+                                list.error = Some("刷新队列繁忙，请稍后重试".into());
+                            }
+                        }
+                        Err(error) => {
+                            self.rename_error = Some(rename_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::SearchResults {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.search_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.search.searching = false;
+                    match result {
+                        Ok(results) => {
+                            self.search.error = None;
+                            self.search.results = Some(results);
+                        }
+                        Err(error) => {
+                            self.search.error = Some(search_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::ThreadPage {
+                    generation,
+                    thread_id,
+                    snapshot_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_event(generation, self.generation, request_id, self.request_id)
+                        || self.selected_thread.as_deref() != Some(&thread_id)
+                    {
+                        continue;
+                    }
+                    if let DetailState::Loaded {
+                        detail,
+                        loading_more,
+                        error,
+                    } = &mut self.detail
+                    {
+                        if detail.snapshot_id != snapshot_id {
+                            continue;
+                        }
+                        *loading_more = false;
+                        match result {
+                            Ok(page) => {
+                                if let Err(message) = append_thread_page(detail, page) {
+                                    *error = Some(message);
+                                } else {
+                                    *error = None;
+                                }
+                            }
+                            Err(message) => *error = Some(message),
+                        }
+                    }
+                }
+                UiEvent::TurnStatus { generation, event } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if !accepts_turn_event_where(
+                        generation,
+                        self.generation,
+                        |thread_id| self.lists.contains_thread(thread_id),
+                        self.turn_states.get(&event.thread_id),
+                        &event,
+                    ) {
+                        continue;
+                    }
+                    apply_turn_status(&mut self.turn_states, event);
+                }
+                UiEvent::StreamDelta { generation, delta } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if generation != self.generation {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() != Some(delta.thread_id.as_str()) {
+                        continue;
+                    }
+                    let streams = self
+                        .stream_drafts
+                        .entry(delta.thread_id.clone())
+                        .or_default();
+                    if delta.completed {
+                        streams.remove(&delta.item_id);
+                    } else {
+                        streams.insert(
+                            delta.item_id.clone(),
+                            StreamDraft {
+                                text: delta.text,
+                                truncated: delta.truncated,
+                            },
+                        );
+                    }
+                }
+                UiEvent::StreamReconcile {
+                    generation,
+                    thread_id,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if generation != self.generation {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() != Some(thread_id.as_str()) {
+                        continue;
+                    }
+                    self.stream_drafts.remove(&thread_id);
+                    self.request_id = self.request_id.wrapping_add(1);
+                    let request_id = self.request_id;
+                    self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
+                        thread_id: thread_id.clone(),
+                        request_id,
+                    }) {
+                        Ok(()) => DetailState::Loading,
+                        Err(mpsc::TrySendError::Full(_)) => {
+                            DetailState::Failed("会话读取繁忙，请稍后重试".into())
+                        }
+                        Err(mpsc::TrySendError::Disconnected(_)) => {
+                            DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
+                        }
+                    };
+                }
+                UiEvent::TurnStarted {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if !accepts_event(generation, self.generation, request_id, self.request_id) {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() != Some(thread_id.as_str()) {
+                        continue;
+                    }
+                    self.composer.sending = false;
+                    match result {
+                        Ok((turn_id, deduplicated)) => {
+                            self.composer.error = None;
+                            self.composer.input.clear();
+                            self.composer.pending_send = None;
+                            self.composer.client_user_message_id = None;
+                            self.composer.turn_id = Some(turn_id);
+                            if deduplicated {
+                                self.composer.error = Some("已并入现有回合".into());
+                            }
+                            self.request_id = self.request_id.wrapping_add(1);
+                            let request_id = self.request_id;
+                            self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
+                                thread_id: thread_id.clone(),
+                                request_id,
+                            }) {
+                                Ok(()) => DetailState::Loading,
+                                Err(mpsc::TrySendError::Full(_)) => {
+                                    DetailState::Failed("会话读取繁忙，请稍后重试".into())
+                                }
+                                Err(mpsc::TrySendError::Disconnected(_)) => {
+                                    DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
+                                }
+                            };
+                        }
+                        Err(message) => {
+                            let kind = classify_turn_start_error(&message);
+                            self.composer.error = Some(turn_start_error_text(kind).to_owned());
+                        }
+                    }
+                }
+                UiEvent::TurnInterrupted {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if !accepts_event(generation, self.generation, request_id, self.request_id) {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() != Some(thread_id.as_str()) {
+                        continue;
+                    }
+                    self.composer.interrupting = false;
+                    match result {
+                        Ok(interrupted) => {
+                            self.composer.error =
+                                Some(interrupt_outcome_text(interrupted).to_owned());
+                        }
+                        Err(message) => {
+                            let kind = classify_turn_interrupt_error(&message);
+                            self.composer.error = Some(turn_interrupt_error_text(kind).to_owned());
+                        }
+                    }
+                }
+                UiEvent::QueueAdded {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_add(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_add_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                        )
+                    {
+                        continue;
+                    }
+                    self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
+                    self.composer.sending = false;
+                    match result {
+                        Ok(addition) => {
+                            self.composer.error = if addition.deduplicated {
+                                Some("已复用现有排队消息".into())
+                            } else {
+                                None
+                            };
+                            self.composer.input.clear();
+                            self.composer.pending_send = None;
+                            self.composer.client_user_message_id = None;
+                        }
+                        Err(error) => {
+                            self.composer.error = Some(queue_add_error_text(&error).to_owned());
+                            if matches!(
+                                error.code,
+                                Some(-32601 | -32602 | -32003 | -32004 | -32005)
+                            ) {
+                                self.composer.client_user_message_id = None;
+                            }
+                        }
+                    }
+                }
+                UiEvent::QueueList {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_queue_event(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.queue_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.queue_state = match result {
+                        Ok(snapshot) => {
+                            let closed_get_id = self
+                                .queue_get_target
+                                .as_ref()
+                                .filter(|target| {
+                                    !snapshot.items.iter().any(|item| item.id == target.id)
+                                })
+                                .map(|target| target.id.clone());
+                            if let Some(closed_id) = closed_get_id {
+                                let _ = self.close_queue_get();
+                                self.queue_get_focus_pending = Some(closed_id);
+                            }
+                            QueueState::Loaded {
+                                snapshot,
+                                refreshing: false,
+                                error: None,
+                            }
+                        }
+                        Err(error) => {
+                            match std::mem::replace(&mut self.queue_state, QueueState::Idle) {
+                                QueueState::Loaded { snapshot, .. } => QueueState::Loaded {
+                                    snapshot,
+                                    refreshing: false,
+                                    error: Some(error),
+                                },
+                                _ => QueueState::Failed,
+                            }
+                        }
+                    };
+                }
+                UiEvent::QueueItemRead {
+                    generation,
+                    thread_id,
+                    queue_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    let current_queue_id = self
+                        .queue_get_target
+                        .as_ref()
+                        .map(|target| target.id.as_str());
+                    if !accepts_queue_get(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.queue_get_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &queue_id,
+                        current_queue_id,
+                    ) {
+                        continue;
+                    }
+                    self.queue_get_request_id = self.queue_get_request_id.wrapping_add(1);
+                    self.queue_get_busy = false;
+                    match result {
+                        Ok(detail) => {
+                            self.queue_get_detail = Some(detail);
+                            self.queue_get_error = None;
+                        }
+                        Err(error) => {
+                            self.queue_get_error = Some(queue_get_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::QueueRemoved {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if !accepts_queue_removal(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.queue_remove_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.queue_remove_busy = false;
+                    match result {
+                        Ok(removal) => {
+                            if self
+                                .queue_get_target
+                                .as_ref()
+                                .is_some_and(|target| target.id == removal.id)
+                            {
+                                let _ = self.close_queue_get();
+                            }
+                            let previous_order = std::mem::take(&mut self.queue_remove_order);
+                            self.queue_remove_message = None;
+                            self.queue_remove_target = None;
+                            self.queue_focus_pending = Some(QueueFocusPending {
+                                removed_id: removal.id,
+                                previous_order,
+                            });
+                        }
+                        Err(error) => {
+                            self.queue_remove_message =
+                                Some(queue_remove_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::Approvals {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_event(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.approval_request_id,
+                    ) || self.selected_thread.as_deref() != Some(thread_id.as_str())
+                    {
+                        continue;
+                    }
+                    self.approval_state = match result {
+                        Ok(list) => ApprovalState::Loaded { list, error: None },
+                        Err(message) => ApprovalState::Loaded {
+                            list: ApprovalList {
+                                approvals: Vec::new(),
+                                truncated: false,
+                                thread_counts: Vec::new(),
+                            },
+                            error: Some(message),
+                        },
+                    };
+                }
+                UiEvent::ApprovalNotice { generation, event } => {
+                    if generation != self.generation
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    match event {
+                        ApprovalNotifyEvent::Requested(notice) => {
+                            if self
+                                .notice_book
+                                .should_notify(&notice.approval_id, &notice.thread_id)
+                            {
+                                if let Some(notifications) = &self.notifications {
+                                    let (title, body) = notice_text(&notice);
+                                    let _ = notifications.send(
+                                        notice.approval_id.clone(),
+                                        Notification::new(title).body(body).show_in_front(true),
+                                    );
+                                }
+                            }
+                        }
+                        ApprovalNotifyEvent::Decided(approval_id) => {
+                            self.notice_book.decide(&approval_id);
+                            self.approval_desk.decide(&approval_id);
+                            if self.approval_respond_in_flight.as_deref()
+                                == Some(approval_id.as_str())
+                            {
+                                self.approval_respond_in_flight = None;
+                            }
+                            if let Some(notifications) = &self.notifications {
+                                notifications.remove(&approval_id);
+                            }
+                        }
+                    }
+                }
+                UiEvent::ApprovalRequested {
+                    generation,
+                    request,
+                } => {
+                    if generation != self.generation
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    if self.approval_desk.insert(request.clone()) {
+                        if self
+                            .notice_book
+                            .should_notify(&request.approval_id, &request.thread_id)
+                        {
+                            if let Some(notifications) = &self.notifications {
+                                let (title, body) = notice_text(&ApprovalNotice {
+                                    approval_id: request.approval_id.clone(),
+                                    thread_id: request.thread_id.clone(),
+                                    tool_name: request.tool_name.clone(),
+                                    summary: request.summary.clone(),
+                                    deadline: request.deadline,
+                                    consequential: request.consequential,
+                                });
+                                let _ = notifications.send(
+                                    request.approval_id.clone(),
+                                    Notification::new(title).body(body).show_in_front(true),
+                                );
+                            }
+                        }
+                    }
+                }
+                UiEvent::ApprovalResponded {
+                    generation,
+                    approval_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || !matches!(self.state, ConnectionState::Ready)
+                        || self.approval_respond_in_flight.as_deref() != Some(approval_id.as_str())
+                    {
+                        continue;
+                    }
+                    self.approval_respond_in_flight = None;
+                    self.approval_desk_message = Some(match result {
+                        Ok(response) => approval_response_text(&response),
+                        Err(error) => error.text(),
+                    });
+                    self.approval_desk.decide(&approval_id);
+                    self.notice_book.decide(&approval_id);
+                    if let Some(notifications) = &self.notifications {
+                        notifications.remove(&approval_id);
+                    }
+                    self.approval_refresh = true;
+                }
+                UiEvent::Skills {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    self.skills
+                        .finish(generation, self.generation, request_id, result);
+                }
+                UiEvent::Capabilities {
+                    generation,
+                    request_id,
+                    config,
+                    tools,
+                } => {
+                    if !accepts_event(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.capability_request_id,
+                    ) {
+                        continue;
+                    }
+                    let previous =
+                        std::mem::replace(&mut self.capability_state, CapabilityState::Idle);
+                    self.capability_state = apply_capability_read(previous, config, tools);
+                }
+            }
+        }
+        if self
+            .turn_states
+            .values()
+            .any(|state| state.status == TurnStatus::Running)
+        {
+            app.waker().wake();
+        }
+        if let Some(input) = self.composer.pending_send.take() {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                let running = self
+                    .turn_states
+                    .get(&thread_id)
+                    .is_some_and(|state| state.status == TurnStatus::Running);
+                if !input.trim().is_empty() && !self.composer.sending {
+                    self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
+                    let request_id = self.queue_add_request_id;
+                    self.composer.sending = true;
+                    self.composer.error = None;
+                    let client_user_message_id = self
+                        .composer
+                        .client_user_message_id
+                        .get_or_insert_with(next_client_user_message_id)
+                        .clone();
+                    let command = if running {
+                        WorkerCommand::AddQueue {
+                            thread_id: thread_id.clone(),
+                            input: input.clone(),
+                            client_user_message_id,
+                            request_id,
+                        }
+                    } else {
+                        self.request_id = self.request_id.wrapping_add(1);
+                        WorkerCommand::StartTurn {
+                            thread_id: thread_id.clone(),
+                            input: input.clone(),
+                            client_user_message_id,
+                            request_id: self.request_id,
+                        }
+                    };
+                    if self.commands.try_send(command).is_err() {
+                        self.composer.sending = false;
+                        self.composer.pending_send = Some(input);
+                        self.composer.error =
+                            Some("发送失败：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+        }
+        if self.composer.pending_interrupt {
+            self.composer.pending_interrupt = false;
+            if let Some(thread_id) = self.selected_thread.clone() {
+                let running = self
+                    .turn_states
+                    .get(&thread_id)
+                    .is_some_and(|state| state.status == TurnStatus::Running);
+                if running && !self.composer.interrupting {
+                    self.request_id = self.request_id.wrapping_add(1);
+                    let request_id = self.request_id;
+                    self.composer.interrupting = true;
+                    self.composer.error = None;
+                    let turn_id = self
+                        .composer
+                        .turn_id
+                        .as_ref()
+                        .filter(|value| !value.is_empty())
+                        .cloned();
+                    let command = WorkerCommand::InterruptTurn {
+                        thread_id: thread_id.clone(),
+                        turn_id,
+                        request_id,
+                    };
+                    if self.commands.try_send(command).is_err() {
+                        self.composer.interrupting = false;
+                        self.composer.error =
+                            Some("停止失败：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        if let Some(notifications) = &self.notifications {
+            for approval_id in notifications.clicked() {
+                if let Some(thread_id) =
+                    self.notice_book.thread_for(&approval_id).map(str::to_owned)
+                {
+                    if self.lists.contains_thread(&thread_id) {
+                        self.pending_notice_thread = Some(thread_id);
+                    }
+                }
+            }
+        }
+        let mut selected = self.pending_notice_thread.take();
+        if selected.is_some() {
+            ui.focus_window();
+        }
+        let mut load_more_detail = None;
+        let mut load_more_threads = None;
+        let mut switch_filter = None;
+        let mut refresh_threads = false;
+        let mut create_thread = false;
+        let mut archive_action: Option<String> = None;
+        let mut rename_save: Option<String> = None;
+        let mut pending_rename: Option<String> = None;
+        let mut reconnect = false;
+        let mut retry_queue = false;
+        let mut refresh_queue = false;
+        let mut start_queue_remove: Option<QueueRemoveTarget> = None;
+        let mut start_queue_get: Option<QueueGetTarget> = None;
+        let mut refresh_approvals = false;
+        let mut respond_approval: Option<(String, bool)> = None;
+        let mut refresh_capabilities = false;
+        let mut refresh_skills = false;
+        let mut open_search_thread: Option<String> = None;
+        let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
+        if self.queue_remove_target.is_none() && ui.is_dialog_open("queue-remove") {
+            ui.close_dialog("queue-remove");
+        }
+        if self.queue_get_target.is_none() && ui.is_dialog_open("queue-get") {
+            ui.close_dialog("queue-get");
+        }
+        ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
+            ui.heading("BOSS Harness");
+            ui.text("CPUI 原生桌面工作台");
+            ui.separator();
+            match &self.state {
+                ConnectionState::Starting => {
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text("正在连接 Python Harness…");
+                    });
+                }
+                ConnectionState::Ready => {
+                    let list = self.lists.active();
+                    ui.text(format!("Harness 已连接 · {} 个会话", list.rows.len()));
+                    if let Some(message) = &self.create_error {
+                        ui.alert(message).title("新建会话");
+                    }
+                    if let Some(message) = &self.archive_error {
+                        ui.alert(message).title("会话归档");
+                    }
+                    if let Some(notifications) = &self.notifications {
+                        match notifications.permission() {
+                            Permission::Undetermined => {
+                                if ui
+                                    .button("审批提醒我")
+                                    .aria_label("请求系统通知权限")
+                                    .clicked()
+                                {
+                                    notifications.request_permission();
+                                }
+                            }
+                            Permission::Denied => {
+                                ui.text("系统通知已关闭，审批提醒不可用");
+                            }
+                            Permission::Granted => {}
+                            _ => {}
+                        }
+                    } else if !self.notice_book.is_empty() {
+                        ui.text("系统通知不可用，请在审批面板查看");
+                    }
+                    ui.row().gap(6).children(|ui| {
+                        if ui
+                            .button("新建会话")
+                            .aria_label("新建会话")
+                            .loading(self.creating_thread)
+                            .disabled(self.creating_thread || self.lists.show_archived)
+                            .clicked()
+                        {
+                            create_thread = true;
+                        }
+                        if ui
+                            .button("刷新会话")
+                            .aria_label("刷新会话列表")
+                            .loading(list.refreshing)
+                            .clicked()
+                        {
+                            refresh_threads = true;
+                        }
+                        let normal = ui.button("会话");
+                        let normal = if self.lists.show_archived {
+                            normal
+                        } else {
+                            normal.primary()
+                        };
+                        if normal.aria_label("查看未归档会话").clicked() {
+                            switch_filter = Some(false);
+                        }
+                        let archived = ui.button("已归档");
+                        let archived = if self.lists.show_archived {
+                            archived.primary()
+                        } else {
+                            archived
+                        };
+                        if archived.aria_label("查看已归档会话").clicked() {
+                            switch_filter = Some(true);
+                        }
+                    });
+                    let mut workbench_load_more_threads = None;
+                    let mut render_workbench = |ui: &mut Ui<'_>, selection: &mut Option<String>| {
+                        let tabs = [
+                            (WorkbenchView::History, "会话历史"),
+                            (WorkbenchView::Queue, "待处理队列"),
+                            (WorkbenchView::Capabilities, "运行能力"),
+                            (WorkbenchView::Skills, "技能目录"),
+                            (WorkbenchView::Search, "会话搜索"),
+                        ];
+                        ui.tabs(&mut self.view, &tabs).line();
+                        if !wide
+                            && matches!(self.view, WorkbenchView::History | WorkbenchView::Queue)
+                        {
+                            ui.container(Style::column().w_fill().h(190))
+                                .children(|ui| {
+                                    render_thread_list(
+                                        ui,
+                                        list,
+                                        self.selected_thread.as_deref(),
+                                        &self.turn_states,
+                                        selection,
+                                        &mut workbench_load_more_threads,
+                                        true,
+                                    );
+                                });
+                        }
+                        match self.view {
+                            WorkbenchView::History => render_detail(
+                                ui,
+                                &self.detail,
+                                self.selected_thread
+                                    .as_ref()
+                                    .and_then(|id| self.turn_states.get(id)),
+                                &mut load_more_detail,
+                                self.selected_thread
+                                    .as_ref()
+                                    .and_then(|id| self.stream_drafts.get(id)),
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some(&self.approval_state)
+                                    }
+                                    _ => None,
+                                },
+                                &mut refresh_approvals,
+                                now_unix_seconds(),
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some((
+                                            &mut self.approval_desk,
+                                            &self.approval_desk_message,
+                                            &self.approval_respond_in_flight,
+                                        ))
+                                    }
+                                    _ => None,
+                                },
+                                &mut respond_approval,
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some(&mut self.composer)
+                                    }
+                                    _ => None,
+                                },
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some((&mut archive_action, self.lists.show_archived))
+                                    }
+                                    _ => None,
+                                },
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some((
+                                            &mut pending_rename,
+                                            &mut self.rename_editing,
+                                            &mut self.rename_input,
+                                            &mut self.rename_error,
+                                        ))
+                                    }
+                                    _ => None,
+                                },
+                            ),
+                            WorkbenchView::Queue => {
+                                let panel_message = if self.queue_remove_target.is_none() {
+                                    self.queue_remove_message.as_deref()
+                                } else {
+                                    None
+                                };
+                                let queue_get_target_id = self
+                                    .queue_get_target
+                                    .as_ref()
+                                    .map(|target| target.id.as_str());
+                                render_queue_panel(
+                                    ui,
+                                    &self.queue_state,
+                                    self.queue_remove_busy,
+                                    panel_message,
+                                    &mut self.queue_focus_pending,
+                                    self.queue_get_busy,
+                                    queue_get_target_id,
+                                    &mut self.queue_get_focus_pending,
+                                    &mut retry_queue,
+                                    &mut refresh_queue,
+                                    &mut start_queue_remove,
+                                    &mut start_queue_get,
+                                );
+                            }
+                            WorkbenchView::Capabilities => render_capabilities_panel(
+                                ui,
+                                &self.capability_state,
+                                &mut refresh_capabilities,
+                            ),
+                            WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
+                            WorkbenchView::Search => {
+                                open_search_thread =
+                                    render_search_panel(ui, &mut self.search, &|thread_id| {
+                                        self.lists.contains_thread(thread_id)
+                                    });
+                            }
+                        }
+                    };
+                    if wide {
+                        ui.row().w_fill().h_fill().gap(12).children(|ui| {
+                            ui.column().w(260).h_fill().gap(6).children(|ui| {
+                                render_thread_list(
+                                    ui,
+                                    list,
+                                    self.selected_thread.as_deref(),
+                                    &self.turn_states,
+                                    &mut selected,
+                                    &mut load_more_threads,
+                                    false,
+                                );
+                            });
+                            ui.column()
+                                .w_fill()
+                                .h_fill()
+                                .gap(8)
+                                .children(|ui| render_workbench(ui, &mut selected));
+                        });
+                    } else {
+                        ui.column()
+                            .w_fill()
+                            .h_fill()
+                            .gap(8)
+                            .children(|ui| render_workbench(ui, &mut selected));
+                    }
+                    if workbench_load_more_threads.is_some() {
+                        load_more_threads = workbench_load_more_threads;
+                    }
+                }
+                ConnectionState::Failed(message) => {
+                    ui.alert(message).danger().title("Harness 连接失败");
+                }
+                ConnectionState::Stopped => {
+                    ui.text("Harness 已停止");
+                }
+            }
+            if !matches!(self.state, ConnectionState::Ready) {
+                if ui
+                    .button("重新连接")
+                    .aria_label("重新连接 Harness")
+                    .clicked()
+                {
+                    reconnect = true;
+                }
+            }
+        });
+        if let Some(target) = start_queue_remove.take() {
+            self.queue_remove_message = None;
+            self.queue_focus_pending = None;
+            self.queue_remove_target = Some(target);
+            ui.open_dialog("queue-remove");
+        }
+        if let Some(target) = start_queue_get.take()
+            && let Some(thread_id) = self.selected_thread.clone()
+        {
+            self.queue_get_request_id = self.queue_get_request_id.wrapping_add(1);
+            let request_id = self.queue_get_request_id;
+            self.queue_get_focus_pending = None;
+            self.queue_get_detail = None;
+            self.queue_get_error = None;
+            self.queue_get_busy = true;
+            self.queue_get_target = Some(target.clone());
+            ui.open_dialog("queue-get");
+            if self
+                .commands
+                .try_send(WorkerCommand::GetQueue {
+                    thread_id,
+                    queue_id: target.id,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.queue_get_busy = false;
+                self.queue_get_error = Some(QUEUE_GET_UNCONFIRMED.to_owned());
+            }
+        }
+        let dialog_action = if let Some(target) = self.queue_remove_target.clone() {
+            let live_status = live_queue_status(&self.queue_state, &target.id);
+            render_queue_remove_dialog(
+                ui,
+                &target,
+                live_status,
+                self.queue_remove_busy,
+                self.queue_remove_message.as_deref(),
+            )
+        } else {
+            None
+        };
+        match dialog_action {
+            Some(false) => {
+                self.queue_remove_target = None;
+                if !self.queue_remove_busy {
+                    self.queue_remove_message = None;
+                }
+            }
+            Some(true) => {
+                if !self.queue_remove_busy
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_remove_target.clone(),
+                    )
+                    && live_queue_status(&self.queue_state, &target.id)
+                        .is_some_and(queue_item_removable)
+                {
+                    self.queue_remove_request_id = self.queue_remove_request_id.wrapping_add(1);
+                    let request_id = self.queue_remove_request_id;
+                    if let QueueState::Loaded { snapshot, .. } = &self.queue_state {
+                        self.queue_remove_order = removable_queue_order(snapshot);
+                    } else {
+                        self.queue_remove_order.clear();
+                    }
+                    self.queue_remove_busy = true;
+                    self.queue_remove_message = None;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::RemoveQueue {
+                            thread_id,
+                            queue_id: target.id,
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.queue_remove_busy = false;
+                        self.queue_remove_message =
+                            Some("撤回请求未发出：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+            None => {}
+        }
+        let queue_get_closed = if let Some(target) = self.queue_get_target.as_ref() {
+            render_queue_get_dialog(
+                ui,
+                target,
+                self.queue_get_detail.as_ref(),
+                self.queue_get_busy,
+                self.queue_get_error.as_deref(),
+            )
+        } else {
+            false
+        };
+        if queue_get_closed {
+            let closed_id = self.close_queue_get();
+            if let Some(closed_id) = closed_id {
+                self.queue_get_focus_pending = Some(closed_id);
+            }
+        }
+        if let Some(archived) = switch_filter {
+            if archived != self.lists.show_archived {
+                self.lists.show_archived = archived;
+                if !self.lists.active().loaded {
+                    self.list_request_id = self.list_request_id.wrapping_add(1);
+                    self.lists.cancel_page_loads();
+                    let request_id = self.list_request_id;
+                    let sent = self
+                        .commands
+                        .try_send(WorkerCommand::RefreshThreads {
+                            archived,
+                            request_id,
+                        })
+                        .is_ok();
+                    let list = self.lists.active_mut();
+                    list.loading_first = true;
+                    list.refreshing = sent;
+                    list.error = None;
+                    if !sent {
+                        fail_threads_page(list, "读取队列繁忙，请稍后重试".into());
+                    }
+                } else {
+                    let _ = self
+                        .commands
+                        .try_send(WorkerCommand::SetThreadsFilter { archived });
+                }
+                if !selection_in_list(self.selected_thread.as_deref(), self.lists.active()) {
+                    self.clear_selection();
+                }
+            }
+        }
+        if refresh_threads && !self.lists.active().refreshing {
+            self.list_request_id = self.list_request_id.wrapping_add(1);
+            self.lists.cancel_page_loads();
+            let request_id = self.list_request_id;
+            let archived = self.lists.show_archived;
+            let sent = self
+                .commands
+                .try_send(WorkerCommand::RefreshThreads {
+                    archived,
+                    request_id,
+                })
+                .is_ok();
+            let list = self.lists.active_mut();
+            if sent {
+                list.refreshing = true;
+                if list.rows.is_empty() {
+                    list.loading_first = true;
+                }
+                list.error = None;
+            } else {
+                list.error = Some("刷新队列繁忙，请稍后重试".into());
+            }
+        }
+        if create_thread && !self.creating_thread && matches!(self.state, ConnectionState::Ready) {
+            self.create_request_id = self.create_request_id.wrapping_add(1);
+            let request_id = self.create_request_id;
+            self.creating_thread = true;
+            self.create_error = None;
+            if self
+                .commands
+                .try_send(WorkerCommand::CreateThread { request_id })
+                .is_err()
+            {
+                self.creating_thread = false;
+                self.create_error = Some("新建失败：Harness 宿主已关闭，请重新连接".into());
+            }
+        }
+        if let Some(action) = archive_action {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.archive_request_id = self.archive_request_id.wrapping_add(1);
+                let request_id = self.archive_request_id;
+                self.archiving = Some(action.clone());
+                self.archive_error = None;
+                let command = if action == "恢复会话" {
+                    WorkerCommand::UnarchiveThread {
+                        thread_id,
+                        request_id,
+                    }
+                } else {
+                    WorkerCommand::ArchiveThread {
+                        thread_id,
+                        request_id,
+                    }
+                };
+                if self.commands.try_send(command).is_err() {
+                    self.archiving = None;
+                    self.archive_error = Some("操作失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            } else {
+                self.archiving = None;
+            }
+        }
+        if pending_rename.is_some() {
+            rename_save = pending_rename.take();
+            self.renaming = rename_save.clone();
+        }
+        if let Some(name) = rename_save {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.rename_request_id = self.rename_request_id.wrapping_add(1);
+                let request_id = self.rename_request_id;
+                self.renaming = Some(name.clone());
+                self.rename_error = None;
+                let command = WorkerCommand::RenameThread {
+                    thread_id,
+                    name,
+                    request_id,
+                };
+                if self.commands.try_send(command).is_err() {
+                    self.renaming = None;
+                    self.rename_error = Some("重命名失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            } else {
+                self.renaming = None;
+            }
+        }
+        if let Some((archived, cursor)) = load_more_threads {
+            let request_id = self.list_request_id;
+            let list = self.lists.active_mut();
+            if begin_load_more(list, archived, &cursor)
+                && self
+                    .commands
+                    .try_send(WorkerCommand::LoadThreadsPage {
+                        archived,
+                        cursor,
+                        request_id,
+                    })
+                    .is_err()
+            {
+                fail_threads_page(list, "分页队列繁忙，请稍后重试".into());
+            }
+        }
+        if reconnect {
+            self.list_request_id = self.list_request_id.wrapping_add(1);
+            self.lists.cancel_page_loads();
+            let request_id = self.list_request_id;
+            let archived = self.lists.show_archived;
+            let _ = self.commands.try_send(WorkerCommand::Reconnect {
+                archived,
+                request_id,
+            });
+        }
+        let selection_changed = selected.is_some();
+        if let Some(query) = self.search.pending_query.take() {
+            if !self.search.searching && matches!(self.state, ConnectionState::Ready) {
+                self.search_request_id = self.search_request_id.wrapping_add(1);
+                let request_id = self.search_request_id;
+                self.search.searching = true;
+                self.search.error = None;
+                self.search.click_miss = false;
+                let include_archived = false;
+                let command = WorkerCommand::SearchThreads {
+                    query: query.clone(),
+                    include_archived,
+                    request_id,
+                };
+                if self.commands.try_send(command).is_err() {
+                    self.search.searching = false;
+                    self.search.error = Some("搜索失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            }
+        }
+        if let Some(thread_id) = open_search_thread {
+            self.view = WorkbenchView::History;
+            self.select_thread(thread_id);
+        }
+        if refresh_skills {
+            let request_id = self.skills.begin();
+            let generation = self.generation;
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadSkills {
+                    generation,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.skills.finish(
+                    generation,
+                    generation,
+                    request_id,
+                    Err(skills::ReadError::Busy),
+                );
+            }
+        }
+        if matches!(self.view, WorkbenchView::Capabilities)
+            && matches!(self.state, ConnectionState::Ready)
+            && matches!(self.capability_state, CapabilityState::Idle)
+        {
+            refresh_capabilities = true;
+        }
+        if let Some(thread_id) = selected {
+            self.select_thread(thread_id);
+        }
+        if (retry_queue || refresh_queue) && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.queue_request_id = self.queue_request_id.wrapping_add(1);
+                if refresh_queue
+                    && let QueueState::Loaded {
+                        refreshing, error, ..
+                    } = &mut self.queue_state
+                {
+                    *refreshing = true;
+                    *error = None;
+                } else {
+                    self.queue_state = QueueState::Loading;
+                }
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadQueue {
+                        thread_id,
+                        request_id: self.queue_request_id,
+                    })
+                    .is_err()
+                {
+                    if let QueueState::Loaded {
+                        refreshing, error, ..
+                    } = &mut self.queue_state
+                    {
+                        *refreshing = false;
+                        *error = Some("刷新队列失败：Harness 宿主已关闭，请重新连接".into());
+                    } else {
+                        self.queue_state = QueueState::Failed;
+                    }
+                }
+            }
+        }
+        if (refresh_approvals || self.approval_refresh) && !selection_changed {
+            self.approval_refresh = false;
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.approval_request_id = self.approval_request_id.wrapping_add(1);
+                let request_id = self.approval_request_id;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadApprovals {
+                        thread_id,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.approval_state = ApprovalState::Loaded {
+                        list: ApprovalList {
+                            approvals: Vec::new(),
+                            truncated: false,
+                            thread_counts: Vec::new(),
+                        },
+                        error: Some("审批读取繁忙，请稍后重试".into()),
+                    };
+                }
+            }
+        }
+        if let Some((approval_id, approved)) = respond_approval {
+            if self.approval_respond_in_flight.is_none()
+                && self.approval_desk.begin_respond(&approval_id)
+            {
+                self.approval_respond_in_flight = Some(approval_id.clone());
+                self.approval_desk_message = None;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::RespondApproval {
+                        approval_id: approval_id.clone(),
+                        approved,
+                    })
+                    .is_err()
+                {
+                    self.approval_respond_in_flight = None;
+                    self.approval_desk.finish_respond(&approval_id);
+                    self.approval_desk_message =
+                        Some("审批裁决失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            }
+        }
+        if refresh_capabilities {
+            self.capability_request_id = self.capability_request_id.wrapping_add(1);
+            let request_id = self.capability_request_id;
+            let previous = std::mem::replace(&mut self.capability_state, CapabilityState::Loading);
+            self.capability_state = match previous {
+                CapabilityState::Loaded {
+                    snapshot, error, ..
+                } => CapabilityState::Loaded {
+                    snapshot,
+                    refreshing: true,
+                    error,
+                },
+                _ => CapabilityState::Loading,
+            };
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadCapabilities { request_id })
+                .is_err()
+            {
+                self.capability_state =
+                    match std::mem::replace(&mut self.capability_state, CapabilityState::Idle) {
+                        CapabilityState::Loaded { snapshot, .. } => CapabilityState::Loaded {
+                            snapshot,
+                            refreshing: false,
+                            error: Some("能力读取繁忙，请稍后重试".into()),
+                        },
+                        _ => CapabilityState::Failed("能力读取繁忙，请稍后重试".into()),
+                    };
+            }
+        }
+        if let Some((thread_id, snapshot_id, cursor)) = load_more_detail {
+            let request_id = self.request_id;
+            if let DetailState::Loaded { loading_more, .. } = &mut self.detail {
+                *loading_more = match self.commands.try_send(WorkerCommand::LoadThreadPage {
+                    thread_id,
+                    snapshot_id,
+                    cursor,
+                    request_id,
+                }) {
+                    Ok(()) => true,
+                    Err(_) => false,
+                };
+            }
+        }
+    }
+
+    fn close_requested(&mut self, _window: Window) -> bool {
+        let _ = self.commands.try_send(WorkerCommand::Shutdown);
+        true
+    }
+}
+
+impl Drop for NativeApp {
+    fn drop(&mut self) {
+        if let Some(notifications) = &self.notifications {
+            notifications.clear();
+        }
+        let _ = self.commands.try_send(WorkerCommand::Shutdown);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn main() -> Result<(), cpui::Error> {
+    cpui::run(
+        Options::new("BOSS Harness")
+            .size(920.0, 640.0)
+            .min_size(560.0, 420.0),
+        NativeApp::new(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn test_config_summary() -> ConfigSummary {
+        ConfigSummary {
+            provider: None,
+            model: None,
+            model_calls_disabled: None,
+            parallel_threads: None,
+            max_retained_turns: None,
+            max_model_requests: None,
+            max_output_tokens: None,
+            context_window: None,
+            capacity_is_estimate: None,
+            reasoning_efforts: Vec::new(),
+            compaction_enabled: None,
+            compaction_trigger_percent: None,
+            compaction_keep_recent_tokens: None,
+            compaction_source: None,
+            approval_policy: None,
+            approval_timeout_seconds: None,
+        }
+    }
+
+    fn test_config(provider: &str) -> ConfigSummary {
+        let mut config = test_config_summary();
+        config.provider = Some(provider.into());
+        config
+    }
+
+    fn test_tool(name: &str) -> ToolSummary {
+        ToolSummary {
+            name: name.into(),
+            description: String::new(),
+            read_only: true,
+            requires_approval: false,
+            execution_mode: None,
+        }
+    }
+
+    fn loaded_snapshot(state: &CapabilityState) -> (&CapabilitySnapshot, bool, &Option<String>) {
+        match state {
+            CapabilityState::Loaded {
+                snapshot,
+                refreshing,
+                error,
+            } => (snapshot, *refreshing, error),
+            other => panic!("expected loaded capability state, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn first_capability_read_accepts_supported_and_unsupported_reads() {
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Unsupported),
+            Ok(Vec::new()),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert!(snapshot.config.is_none());
+        assert!(snapshot.config_unsupported);
+        assert_eq!(snapshot.tools, Some(Vec::new()));
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert!(error.is_none());
+
+        let state = apply_capability_read(
+            CapabilityState::Idle,
+            Ok(test_config_summary()),
+            Err(CapabilityRpcError::Unsupported),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert!(snapshot.config.is_some());
+        assert!(!snapshot.config_unsupported);
+        assert!(snapshot.tools.is_none());
+        assert!(snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert!(error.is_none());
+
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Ok(test_config_summary()),
+            Ok(Vec::new()),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert!(snapshot.config.is_some());
+        assert_eq!(snapshot.tools, Some(Vec::new()));
+        assert!(!refreshing);
+        assert!(error.is_none());
+    }
+
+    #[test]
+    fn first_capability_read_keeps_successful_item_on_partial_failure() {
+        let secret = "rpc error payload with a private path";
+
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Ok(vec![test_tool("tools-new")]),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert!(snapshot.config.is_none());
+        assert!(!snapshot.config_unsupported);
+        assert_eq!(snapshot.tools, Some(vec![test_tool("tools-new")]));
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "配置读取失败");
+        assert!(!error.contains(secret));
+
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Ok(test_config("config-new")),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-new")));
+        assert!(snapshot.tools.is_none());
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "工具清单读取失败");
+        assert!(!error.contains(secret));
+
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Unsupported),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert!(snapshot.config.is_none());
+        assert!(snapshot.config_unsupported);
+        assert!(snapshot.tools.is_none());
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert_eq!(error.as_deref(), Some("工具清单读取失败"));
+    }
+
+    #[test]
+    fn first_capability_read_fails_only_when_both_reads_fail() {
+        let secret = "rpc error payload with a private path";
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        match state {
+            CapabilityState::Failed(error) => {
+                assert_eq!(error, "配置与工具读取失败");
+                assert!(!error.contains(secret));
+            }
+            other => panic!("expected failed capability state, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn capability_refresh_merges_success_and_keeps_failed_item_snapshot() {
+        let secret = "rpc error payload with a private path";
+        let previous = CapabilityState::Loaded {
+            snapshot: CapabilitySnapshot {
+                config: Some(test_config("config-old")),
+                config_unsupported: false,
+                tools: Some(vec![test_tool("tools-old")]),
+                tools_unsupported: false,
+            },
+            refreshing: true,
+            error: Some("old error".into()),
+        };
+
+        let state = apply_capability_read(
+            previous,
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Ok(vec![test_tool("tools-new")]),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-old")));
+        assert!(!snapshot.config_unsupported);
+        assert_eq!(snapshot.tools, Some(vec![test_tool("tools-new")]));
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "配置读取失败");
+        assert!(!error.contains(secret));
+
+        let previous = CapabilityState::Loaded {
+            snapshot: CapabilitySnapshot {
+                config: Some(test_config("config-old")),
+                config_unsupported: false,
+                tools: Some(vec![test_tool("tools-old")]),
+                tools_unsupported: false,
+            },
+            refreshing: true,
+            error: None,
+        };
+        let state = apply_capability_read(
+            previous,
+            Ok(test_config("config-new")),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-new")));
+        assert_eq!(snapshot.tools, Some(vec![test_tool("tools-old")]));
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "工具清单读取失败");
+        assert!(!error.contains(secret));
+    }
+
+    #[test]
+    fn capability_refresh_keeps_snapshot_when_both_reads_fail() {
+        let secret = "rpc error payload with a private path";
+        let snapshot = CapabilitySnapshot {
+            config: Some(test_config("config-old")),
+            config_unsupported: false,
+            tools: Some(vec![test_tool("tools-old")]),
+            tools_unsupported: false,
+        };
+        let state = apply_capability_read(
+            CapabilityState::Loaded {
+                snapshot: snapshot.clone(),
+                refreshing: true,
+                error: Some("old error".into()),
+            },
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (current, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(current, &snapshot);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("double failure has top-level error");
+        assert_eq!(error, "配置与工具读取失败");
+        assert!(!error.contains(secret));
+    }
+
+    #[test]
+    fn capability_refresh_clears_error_after_full_success() {
+        let state = apply_capability_read(
+            CapabilityState::Loaded {
+                snapshot: CapabilitySnapshot {
+                    config: Some(test_config("config-old")),
+                    config_unsupported: false,
+                    tools: Some(vec![test_tool("tools-old")]),
+                    tools_unsupported: false,
+                },
+                refreshing: true,
+                error: Some("old error".into()),
+            },
+            Ok(test_config("config-new")),
+            Err(CapabilityRpcError::Unsupported),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-new")));
+        assert!(snapshot.tools.is_none());
+        assert!(snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert!(error.is_none());
+    }
+
+    fn launch_env(entries: &[(&str, &str)]) -> HashMap<OsString, OsString> {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).into(), (*value).into()))
+            .collect()
+    }
+
+    #[test]
+    fn harness_launch_keeps_only_allowlisted_environment() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let host_path = std::env::var("PATH").expect("host PATH");
+        let source_path = if cfg!(windows) {
+            let system_root = std::env::var("SystemRoot").expect("Windows system root");
+            std::env::join_paths([
+                PathBuf::from(&system_root).join("System32"),
+                PathBuf::from(&system_root),
+            ])
+            .expect("Windows PATH")
+            .to_string_lossy()
+            .into_owned()
+        } else {
+            host_path
+        };
+        let mut source = launch_env(&[
+            ("PATH", source_path.as_str()),
+            ("HOME", "/home/test"),
+            ("TMPDIR", "/tmp"),
+            ("LANG", "en_US.UTF-8"),
+            ("LC_CTYPE", "en_US.UTF-8"),
+            ("BOSS_HARNESS_WORKSPACE", "harness"),
+            ("BOSS_HARNESS_PYTHONPATH", "harness/src"),
+            ("BOSS_HARNESS_DIR", "state/harness"),
+            ("BOSS_CLI_HARNESS_DIR", "state/legacy"),
+            ("BOSS_CLI_BIN", "tools/boss"),
+            ("BOSS_CLI_DATA_DIR", "state/boss-data"),
+            ("SSL_CERT_FILE", "native/desktop/Cargo.toml"),
+            ("SSL_CERT_DIR", "."),
+            ("REQUESTS_CA_BUNDLE", "native/desktop/Cargo.toml"),
+            ("CURL_CA_BUNDLE", "native/desktop/Cargo.toml"),
+            ("OPENAI_API_KEY", "fake-openai-secret"),
+            ("ANTHROPIC_API_KEY", "fake-anthropic-secret"),
+            ("BOSS_CLI_TOKEN", "fake-boss-token"),
+            ("HTTPS_PROXY", "https://user:password@example.invalid"),
+            ("ALL_PROXY", "socks5://user:password@example.invalid"),
+            ("PYTHONHOME", "/private/python"),
+            ("PYTHONSTARTUP", "/private/startup.py"),
+            ("CODEX_HOME", "/private/codex"),
+            ("BOSS_HARNESS_PROVIDER", "openai"),
+        ]);
+        let interpreter = std::env::current_exe().expect("test executable");
+        source.insert(
+            "BOSS_HARNESS_PYTHON".into(),
+            interpreter.clone().into_os_string(),
+        );
+        #[cfg(windows)]
+        {
+            let system_root = std::env::var_os("SystemRoot").expect("Windows system root");
+            source.insert("SYSTEMROOT".into(), system_root.clone());
+            source.insert(
+                "USERPROFILE".into(),
+                std::env::var_os("USERPROFILE").unwrap_or_else(|| {
+                    PathBuf::from(&system_root)
+                        .join("..\\Users\\Default")
+                        .into_os_string()
+                }),
+            );
+            let temporary_directory = PathBuf::from(&system_root).join("Temp").into_os_string();
+            source.insert(
+                "TEMP".into(),
+                std::env::var_os("TEMP").unwrap_or_else(|| temporary_directory.clone()),
+            );
+            source.insert(
+                "TMP".into(),
+                std::env::var_os("TMP").unwrap_or(temporary_directory),
+            );
+        }
+        let launch = build_harness_launch(&source, project_root.clone(), project_root.clone())
+            .expect("valid launch configuration");
+        assert_eq!(
+            launch.python,
+            interpreter
+                .canonicalize()
+                .expect("canonical test executable")
+                .into_os_string()
+        );
+        assert_eq!(launch.workspace, project_root.join("harness"));
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_HARNESS_DIR")),
+            Some(&project_root.join("state/harness").into_os_string())
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_CLI_HARNESS_DIR")),
+            Some(&project_root.join("state/legacy").into_os_string())
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("PYTHONUNBUFFERED")),
+            Some(&OsString::from("1"))
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("PYTHONIOENCODING")),
+            Some(&OsString::from("utf-8"))
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_CLI_BIN")),
+            Some(&project_root.join("tools/boss").into_os_string())
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_CLI_DATA_DIR")),
+            Some(&project_root.join("state/boss-data").into_os_string())
+        );
+        for key in [
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+        ] {
+            let source_value = source.get(OsStr::new(key)).expect("CA override");
+            let expected = resolved_certificate_path(source_value, key, &project_root)
+                .expect("existing CA path");
+            assert_eq!(launch.env.get(OsStr::new(key)), Some(&expected));
+        }
+        for key in [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "BOSS_CLI_TOKEN",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "PYTHONHOME",
+            "PYTHONSTARTUP",
+            "CODEX_HOME",
+            "BOSS_HARNESS_PROVIDER",
+        ] {
+            assert!(
+                !launch.env.contains_key(OsStr::new(key)),
+                "unexpected child env key: {key}"
+            );
+        }
+        #[cfg(unix)]
+        for key in ["PATH", "HOME", "TMPDIR", "LANG", "LC_CTYPE"] {
+            assert!(
+                launch.env.contains_key(OsStr::new(key)),
+                "missing child env key: {key}"
+            );
+        }
+        #[cfg(windows)]
+        for key in ["PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP"] {
+            assert!(
+                launch.env.contains_key(OsStr::new(key)),
+                "missing child env key: {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn harness_launch_rejects_empty_or_unavailable_overrides_without_echoing_values() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let working_directory = project_root.clone();
+        let host_path = OsString::from(std::env::var("PATH").expect("host PATH"));
+        let host_path_text = host_path.to_string_lossy();
+        let empty_python = launch_env(&[
+            ("PATH", host_path_text.as_ref()),
+            ("BOSS_HARNESS_PYTHON", " "),
+        ]);
+        let error = build_harness_launch(
+            &empty_python,
+            project_root.clone(),
+            working_directory.clone(),
+        )
+        .expect_err("empty interpreter override");
+        assert_eq!(error, "Harness Python 解释器配置无效");
+        assert!(!error.contains("BOSS_HARNESS_PYTHON"));
+
+        let invalid_path = launch_env(&[
+            ("PATH", host_path_text.as_ref()),
+            ("BOSS_HARNESS_PYTHONPATH", "/path/that/does/not/exist"),
+        ]);
+        assert_eq!(
+            build_harness_launch(
+                &invalid_path,
+                project_root.clone(),
+                working_directory.clone()
+            )
+            .expect_err("missing module directory"),
+            "Harness 模块目录不可用"
+        );
+
+        let invalid_interpreter = project_root.join("missing-python-interpreter");
+        assert_eq!(
+            resolved_interpreter(
+                Some(invalid_interpreter.as_os_str()),
+                &working_directory,
+                &host_path
+            )
+            .expect_err("missing interpreter is rejected"),
+            "Harness Python 解释器不可用"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            resolved_interpreter(
+                Some(project_root.join("Cargo.toml").as_os_str()),
+                &working_directory,
+                &OsString::new()
+            )
+            .expect_err("non-executable interpreter is rejected"),
+            "Harness Python 解释器不可用"
+        );
+
+        let missing_path = launch_env(&[]);
+        assert_eq!(
+            build_harness_launch(&missing_path, project_root, working_directory)
+                .expect_err("missing PATH"),
+            "Harness 启动环境不可用"
+        );
+    }
+
+    #[test]
+    fn harness_launch_resolves_relative_overrides_from_working_directory() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let host_path = std::env::var("PATH").expect("host PATH");
+        let source = launch_env(&[
+            ("PATH", host_path.as_str()),
+            ("BOSS_HARNESS_WORKSPACE", "harness"),
+            ("BOSS_HARNESS_PYTHONPATH", "harness/src"),
+        ]);
+        let launch = build_harness_launch(&source, project_root.clone(), project_root.clone())
+            .expect("relative overrides resolve");
+        assert_eq!(launch.workspace, project_root.join("harness"));
+        assert_eq!(
+            launch.env.get(OsStr::new("PYTHONPATH")),
+            Some(&OsString::from(project_root.join("harness/src")))
+        );
+    }
+
+    #[test]
+    fn bare_cli_binary_remains_a_path_command() {
+        let working_directory = PathBuf::from("workspace");
+        assert_eq!(
+            resolve_configured_path(OsStr::new("boss"), &working_directory, true),
+            OsString::from("boss")
+        );
+        assert_eq!(
+            resolve_configured_path(OsStr::new("tools/boss"), &working_directory, true),
+            working_directory.join("tools/boss").into_os_string()
+        );
+    }
+
+    #[test]
+    fn python_path_supports_multiple_existing_entries_and_rejects_missing_entries() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let second_path = project_root.join("packages/protocol/src");
+        let raw = std::env::join_paths([project_root.join("harness/src"), second_path.clone()])
+            .expect("valid path list");
+        let resolved = resolved_python_path(Some(&raw), &project_root, &project_root)
+            .expect("all entries exist");
+        let entries = std::env::split_paths(&resolved).collect::<Vec<_>>();
+        assert_eq!(entries, vec![project_root.join("harness/src"), second_path]);
+
+        let missing = std::env::join_paths([
+            project_root.join("harness/src"),
+            project_root.join("missing"),
+        ])
+        .expect("valid path list");
+        assert_eq!(
+            resolved_python_path(Some(&missing), &project_root, &project_root)
+                .expect_err("missing entry is rejected"),
+            "Harness 模块目录不可用"
+        );
+    }
+
+    #[test]
+    fn search_path_drops_empty_relative_and_working_directory_entries() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        #[cfg(unix)]
+        let safe_path = PathBuf::from("/usr/bin");
+        #[cfg(windows)]
+        let safe_path = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
+            .join("System32");
+        let source = std::env::join_paths([
+            PathBuf::new(),
+            PathBuf::from("relative-bin"),
+            project_root.clone(),
+            safe_path,
+        ])
+        .expect("search path fixture");
+        let resolved = resolved_search_path(&source, &project_root, &[&project_root])
+            .expect("valid absolute path");
+        let entries = std::env::split_paths(&resolved).collect::<Vec<_>>();
+        assert!(entries.iter().all(|entry| entry.is_absolute()));
+        assert!(entries.iter().all(|entry| entry != &project_root));
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry == Path::new("relative-bin"))
+        );
+        assert!(!entries.iter().any(|entry| entry.as_os_str().is_empty()));
+    }
+
+    #[test]
+    fn search_path_drops_project_workspace_and_descendants() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let workspace = project_root.join("harness");
+        #[cfg(unix)]
+        let safe_path = PathBuf::from("/usr/bin");
+        #[cfg(windows)]
+        let safe_path = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
+            .join("System32");
+        let source = std::env::join_paths([
+            project_root.clone(),
+            workspace.clone(),
+            workspace.join("bin"),
+            safe_path.clone(),
+        ])
+        .expect("search path fixture");
+        let resolved = resolved_search_path(&source, &project_root, &[&project_root, &workspace])
+            .expect("safe path remains");
+        assert_eq!(
+            std::env::split_paths(&resolved).collect::<Vec<_>>(),
+            vec![safe_path.canonicalize().expect("canonical safe path")]
+        );
+    }
+
+    #[test]
+    fn bare_interpreter_is_resolved_inside_sanitized_search_path() {
+        let root =
+            std::env::temp_dir().join(format!("boss-harness-path-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary bin directory");
+        let name = if cfg!(windows) {
+            "python3.exe"
+        } else {
+            "python3"
+        };
+        let interpreter = root.join(name);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&interpreter, "#!/bin/sh\nexit 0\n").expect("interpreter fixture");
+            std::fs::set_permissions(&interpreter, std::fs::Permissions::from_mode(0o700))
+                .expect("executable fixture");
+        }
+        #[cfg(windows)]
+        std::fs::write(&interpreter, b"MZ").expect("interpreter fixture");
+        let found = resolved_interpreter(Some(OsStr::new("python3")), &root, root.as_os_str())
+            .expect("bare interpreter resolves in sanitized PATH");
+        assert_eq!(
+            found,
+            interpreter
+                .canonicalize()
+                .expect("canonical interpreter")
+                .into_os_string()
+        );
+        std::fs::remove_dir_all(root).expect("remove temporary bin directory");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bare_interpreter_supports_python_exe_and_python3_exe() {
+        let root =
+            std::env::temp_dir().join(format!("boss-harness-path-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary bin directory");
+        for executable_name in ["python.exe", "python3.exe"] {
+            let interpreter = root.join(executable_name);
+            std::fs::write(&interpreter, b"MZ").expect("interpreter fixture");
+            let found = resolved_interpreter(Some(OsStr::new("python3")), &root, root.as_os_str())
+                .expect("Windows interpreter resolves");
+            assert_eq!(
+                found,
+                interpreter
+                    .canonicalize()
+                    .expect("canonical interpreter")
+                    .into_os_string()
+            );
+            std::fs::remove_file(interpreter).expect("remove interpreter fixture");
+        }
+        std::fs::remove_dir_all(root).expect("remove temporary bin directory");
+    }
+
+    #[test]
+    fn certificate_overrides_require_an_existing_file_or_directory() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        for key in ["SSL_CERT_FILE", "CURL_CA_BUNDLE"] {
+            assert!(
+                resolved_certificate_path(OsStr::new("missing-ca-bundle.pem"), key, &project_root)
+                    .is_none()
+            );
+            assert!(resolved_certificate_path(OsStr::new("."), key, &project_root).is_none());
+        }
+        assert!(
+            resolved_certificate_path(
+                OsStr::new("missing-ca-directory"),
+                "SSL_CERT_DIR",
+                &project_root
+            )
+            .is_none()
+        );
+        assert!(
+            resolved_certificate_path(OsStr::new("Cargo.toml"), "SSL_CERT_DIR", &project_root)
+                .is_none()
+        );
+        assert!(
+            resolved_certificate_path(
+                OsStr::new("native/desktop"),
+                "REQUESTS_CA_BUNDLE",
+                &project_root
+            )
+            .is_some()
+        );
+        let dirs = std::env::join_paths([
+            project_root.join("native/desktop"),
+            project_root.join("harness"),
+        ])
+        .expect("multiple CA directories");
+        let resolved = resolved_certificate_path(&dirs, "SSL_CERT_DIR", &project_root)
+            .expect("multiple CA directories resolve");
+        assert_eq!(
+            std::env::split_paths(&resolved).collect::<Vec<_>>(),
+            vec![
+                project_root.join("native/desktop"),
+                project_root.join("harness")
+            ]
+        );
+    }
+
+    #[test]
+    fn frame_reader_accepts_fragmented_json_lines() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let input = b"{\"jsonrpc\":\"2.0\",\"id\":1}\n";
+        let fragments = input.chunks(4).collect::<Vec<_>>().concat();
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        let reader =
+            thread::spawn(move || read_frames(&fragments[..], sender, notification_sender));
+        let frame = receiver.recv().expect("frame").expect("valid JSON");
+        assert_eq!(frame["id"], 1);
+        assert!(receiver.recv().expect("EOF event").is_err());
+        reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn frame_reader_rejects_oversized_input() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let input = vec![b'x'; MAX_FRAME_BYTES + 1];
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(&input[..], sender, notification_sender);
+        let failure = receiver
+            .recv()
+            .expect("bounded-frame error")
+            .expect_err("oversized frame");
+        assert!(failure.contains("8 MiB"));
+    }
+
+    #[test]
+    fn frame_reader_rejects_invalid_json() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(&b"not-json\n"[..], sender, notification_sender);
+        let failure = receiver
+            .recv()
+            .expect("JSON error")
+            .expect_err("invalid frame");
+        assert!(failure.contains("无效 JSON-RPC"));
+    }
+
+    #[test]
+    fn frame_reader_rejects_truncated_final_frame() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(
+            &b"{\"jsonrpc\":\"2.0\",\"id\":1}"[..],
+            sender,
+            notification_sender,
+        );
+        let failure = receiver
+            .recv()
+            .expect("truncation error")
+            .expect_err("partial frame");
+        assert!(failure.contains("帧结束前关闭"));
+    }
+
+    #[test]
+    fn frame_reader_routes_server_requests_without_killing_connection() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"item/tool/requestApproval\",\"params\":{\"approvalId\":\"a1\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/renamed\",\"params\":{\"threadId\":\"t1\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n"
+        );
+        let reader =
+            thread::spawn(move || read_frames(input.as_bytes(), sender, notification_sender));
+        let server_request = notifications.recv().expect("server request");
+        assert!(is_server_request(&server_request));
+        assert_eq!(server_request["method"], "item/tool/requestApproval");
+        assert_eq!(
+            notifications.recv().expect("notification")["method"],
+            "thread/renamed"
+        );
+        let response = receiver.recv().expect("response").expect("valid response");
+        assert_eq!(
+            response_result(response, 1).expect("matched response")["ok"],
+            true
+        );
+        assert!(receiver.recv().expect("EOF").is_err());
+        reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn frame_reader_still_kills_connection_on_malformed_server_request() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(
+            &b"{\"jsonrpc\":\"1.0\",\"id\":7,\"method\":\"item/tool/requestApproval\"}\n"[..],
+            sender,
+            notification_sender,
+        );
+        let failure = receiver
+            .recv()
+            .expect("error")
+            .expect_err("malformed server request");
+        assert!(failure.contains("无效 JSON-RPC"));
+    }
+
+    #[test]
+    fn server_request_reply_is_bounded_and_echoes_id() {
+        let frame = json!({"jsonrpc":"2.0","id":42,"method":"item/tool/requestApproval","params":{"approvalId":"a1"}});
+        assert!(is_server_request(&frame));
+        let reply = server_request_not_found_reply(&frame).expect("reply");
+        assert_eq!(reply["jsonrpc"], "2.0");
+        assert_eq!(reply["id"], 42);
+        assert_eq!(reply["error"]["code"], -32601);
+        assert_eq!(reply["error"]["message"], "Method not found");
+        assert!(!is_server_request(
+            &json!({"jsonrpc":"2.0","id":1,"result":{}})
+        ));
+        assert!(!is_server_request(
+            &json!({"jsonrpc":"2.0","method":"thread/updated","params":{}})
+        ));
+        assert!(server_request_not_found_reply(&json!({"jsonrpc":"2.0","method":"x"})).is_none());
+    }
+
+    #[test]
+    fn thread_list_projection_keeps_only_bounded_display_fields() {
+        let response = json!({
+            "threads":[{"id":"thread-1","title":"Backend role","cwd":"/private/path"}],
+            "nextCursor":"cursor-1"
+        });
+        let page = parse_thread_list_page(&response).expect("valid thread list");
+        assert_eq!(
+            page.rows,
+            vec![ThreadRow {
+                id: "thread-1".into(),
+                title: "Backend role".into()
+            }]
+        );
+        assert_eq!(page.raw_count, 1);
+        assert_eq!(page.next_cursor.as_deref(), Some("cursor-1"));
+    }
+
+    #[test]
+    fn thread_list_projection_rejects_missing_or_oversized_fields() {
+        assert!(parse_thread_list_page(&json!({})).is_err());
+        assert!(parse_thread_list_page(&json!({"threads":[{"id":"","title":"title"}]})).is_err());
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"x".repeat(501)}]
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(
+                &json!({"threads":vec![json!({"id":"thread-1","title":"title"}); 31]})
+            )
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({"threads":[
+                {"id":"thread-1","title":"one"}, {"id":"thread-1","title":"duplicate"}
+            ]}))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({"threads":[{"id":"thread\n1","title":"title"}]}))
+                .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"bad\u{202e}title"}]
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn thread_list_rejects_invalid_cursor_and_empty_page_with_cursor() {
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"title"}],
+                "nextCursor":""
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"title"}],
+                "nextCursor":7
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"title"}],
+                "nextCursor":"x".repeat(MAX_CURSOR_CHARS + 1)
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[],
+                "nextCursor":"cursor-1"
+            }))
+            .is_err()
+        );
+        let empty = parse_thread_list_page(&json!({"threads":[],"nextCursor":null}))
+            .expect("empty final page");
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.next_cursor, None);
+    }
+
+    fn thread_list_with_first_page() -> ThreadList {
+        let mut list = ThreadList::new(false);
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-1","title":"one"}],
+            "nextCursor":"cursor-1"
+        }))
+        .expect("first page");
+        replace_thread_rows(&mut list, page).expect("replace first page");
+        list
+    }
+
+    #[test]
+    fn thread_list_load_more_rejects_rapid_repeat_and_stale_cursor() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        assert!(!begin_load_more(&mut list, false, "cursor-1"));
+        assert!(list.loading_more);
+        assert_eq!(list.pending_cursor.as_deref(), Some("cursor-1"));
+        let mut other = thread_list_with_first_page();
+        assert!(!begin_load_more(&mut other, true, "cursor-1"));
+        assert!(!begin_load_more(&mut other, false, "cursor-2"));
+        assert!(!other.loading_more);
+        assert_eq!(other.pending_cursor, None);
+    }
+
+    #[test]
+    fn thread_list_refresh_in_flight_rejects_load_more() {
+        let mut list = thread_list_with_first_page();
+        list.refreshing = true;
+        assert!(!begin_load_more(&mut list, false, "cursor-1"));
+        assert!(!list.loading_more);
+        assert_eq!(list.pending_cursor, None);
+        list.refreshing = false;
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+    }
+
+    #[test]
+    fn thread_list_append_rejects_duplicate_ids_cursor_loop_and_bad_empty_page() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-2","title":"two"}],
+            "nextCursor":"cursor-2"
+        }))
+        .expect("second page");
+        append_thread_rows(&mut list, false, "cursor-1", page).expect("append second page");
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-2"));
+        assert!(!list.loading_more);
+        assert!(list.loaded_more);
+        assert_eq!(list.pending_cursor, None);
+        assert!(list.seen_cursors.contains("cursor-1"));
+        assert!(list.seen_cursors.contains("cursor-2"));
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let duplicate = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-1","title":"duplicate"}],
+            "nextCursor":"cursor-3"
+        }))
+        .expect("duplicate page");
+        assert!(append_thread_rows(&mut list, false, "cursor-2", duplicate).is_err());
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-2"));
+        fail_threads_page(&mut list, "duplicate".into());
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let looped = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-3","title":"three"}],
+            "nextCursor":"cursor-1"
+        }))
+        .expect("looped page");
+        assert!(append_thread_rows(&mut list, false, "cursor-2", looped).is_err());
+        assert_eq!(list.rows.len(), 2);
+        fail_threads_page(&mut list, "loop".into());
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let bad_empty = ThreadPageRows {
+            rows: Vec::new(),
+            next_cursor: Some("cursor-3".into()),
+            raw_count: 0,
+        };
+        assert!(append_thread_rows(&mut list, false, "cursor-2", bad_empty).is_err());
+        assert_eq!(list.rows.len(), 2);
+        fail_threads_page(&mut list, "empty".into());
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let final_page = ThreadPageRows {
+            rows: Vec::new(),
+            next_cursor: None,
+            raw_count: 0,
+        };
+        append_thread_rows(&mut list, false, "cursor-2", final_page).expect("empty final page");
+        assert_eq!(list.next_cursor, None);
+        assert_eq!(list.rows.len(), 2);
+    }
+
+    #[test]
+    fn thread_list_page_identity_mismatch_and_loaded_cap_are_rejected() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-2","title":"two"}],
+            "nextCursor":null
+        }))
+        .expect("next page");
+        assert!(append_thread_rows(&mut list, true, "cursor-1", page.clone()).is_err());
+        assert!(append_thread_rows(&mut list, false, "cursor-other", page).is_err());
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-1"));
+        fail_threads_page(&mut list, "mismatch".into());
+
+        let mut capped = ThreadList::new(false);
+        capped.rows = (0..MAX_LOADED_THREADS)
+            .map(|index| ThreadRow {
+                id: format!("thread-{index}"),
+                title: "title".into(),
+            })
+            .collect();
+        capped.next_cursor = Some("cursor-1".into());
+        assert!(!begin_load_more(&mut capped, false, "cursor-1"));
+        capped.loading_more = true;
+        capped.pending_cursor = Some("cursor-1".into());
+        let overflow = ThreadPageRows {
+            rows: vec![ThreadRow {
+                id: "thread-overflow".into(),
+                title: "overflow".into(),
+            }],
+            next_cursor: None,
+            raw_count: 1,
+        };
+        assert!(append_thread_rows(&mut capped, false, "cursor-1", overflow).is_err());
+        assert_eq!(capped.rows.len(), MAX_LOADED_THREADS);
+    }
+
+    #[test]
+    fn thread_list_first_page_replace_resets_pagination_and_preserves_selection_by_id() {
+        let mut list = thread_list_with_first_page();
+        assert!(selection_in_list(Some("thread-1"), &list));
+        assert!(!selection_in_list(Some("missing"), &list));
+        assert!(selection_in_list(None, &list));
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-9","title":"nine"}],
+            "nextCursor":null
+        }))
+        .expect("refresh page");
+        apply_threads_first_page(&mut list, page).expect("replace page");
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(list.rows[0].id, "thread-9");
+        assert_eq!(list.next_cursor, None);
+        assert!(list.seen_cursors.is_empty());
+        assert!(!list.loaded_more);
+        assert!(selection_in_list(Some("thread-9"), &list));
+        assert!(!selection_in_list(Some("thread-1"), &list));
+    }
+
+    #[test]
+    fn thread_list_first_page_refresh_preserves_loaded_pages_and_selection() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        let second = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-2","title":"two"}],
+            "nextCursor":"cursor-2"
+        }))
+        .expect("second page");
+        append_thread_rows(&mut list, false, "cursor-1", second).expect("append second page");
+        assert!(selection_in_list(Some("thread-2"), &list));
+        list.refreshing = true;
+        let refresh = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-1","title":"one refreshed"}],
+            "nextCursor":"cursor-fresh"
+        }))
+        .expect("refresh page");
+        apply_threads_first_page(&mut list, refresh).expect("refresh preserves loaded pages");
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.rows[1].id, "thread-2");
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-2"));
+        assert!(list.seen_cursors.contains("cursor-1"));
+        assert!(list.loaded_more);
+        assert!(!list.refreshing);
+        assert!(selection_in_list(Some("thread-2"), &list));
+        assert!(list.error.is_none());
+    }
+
+    #[test]
+    fn thread_lists_keep_normal_and_archived_separate_and_cancel_stale_loads() {
+        let mut lists = ThreadLists::new();
+        let normal = parse_thread_list_page(&json!({
+            "threads":[{"id":"normal-1","title":"normal"}],
+            "nextCursor":"cursor-n"
+        }))
+        .expect("normal page");
+        replace_thread_rows(lists.active_mut(), normal).expect("normal replace");
+        lists.show_archived = true;
+        assert!(lists.active().rows.is_empty());
+        let archived = parse_thread_list_page(&json!({
+            "threads":[{"id":"archived-1","title":"archived"}],
+            "nextCursor":"cursor-a"
+        }))
+        .expect("archived page");
+        replace_thread_rows(lists.active_mut(), archived).expect("archived replace");
+        assert_eq!(lists.normal.rows[0].id, "normal-1");
+        assert_eq!(lists.archived.rows[0].id, "archived-1");
+        assert!(begin_load_more(lists.active_mut(), true, "cursor-a"));
+        lists.active_mut().refreshing = true;
+        lists.cancel_page_loads();
+        assert!(!lists.archived.loading_more);
+        assert!(!lists.archived.refreshing);
+        assert_eq!(lists.archived.pending_cursor, None);
+        assert_eq!(lists.archived.next_cursor.as_deref(), Some("cursor-a"));
+        assert!(lists.contains_thread("normal-1"));
+        assert!(lists.contains_thread("archived-1"));
+        assert!(!lists.contains_thread("missing"));
+    }
+
+    #[test]
+    fn layout_mode_switches_at_wide_breakpoint() {
+        assert_eq!(layout_mode(560.0), LayoutMode::Narrow);
+        assert_eq!(layout_mode(699.9), LayoutMode::Narrow);
+        assert_eq!(layout_mode(700.0), LayoutMode::Wide);
+        assert_eq!(layout_mode(920.0), LayoutMode::Wide);
+    }
+
+    #[test]
+    fn display_text_rejects_controls_and_direction_overrides() {
+        assert!(valid_display_text("Backend", 200, false));
+        assert!(!valid_display_text("Backend\nRole", 200, false));
+        for control in [
+            '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}',
+            '\u{206a}', '\u{206f}',
+        ] {
+            assert!(!valid_display_text(
+                &format!("Backend{control}Role"),
+                200,
+                false
+            ));
+        }
+        assert!(!valid_display_text("", 200, false));
+        assert!(valid_display_text("", 200, true));
+    }
+
+    #[test]
+    fn turn_start_events_are_bound_to_generation_and_request() {
+        assert!(accepts_event(3, 3, 7, 7));
+        assert!(!accepts_event(2, 3, 7, 7));
+        assert!(!accepts_event(3, 3, 6, 7));
+    }
+
+    #[test]
+    fn turn_interrupt_events_are_bound_to_generation_and_request() {
+        assert!(accepts_event(4, 4, 9, 9));
+        assert!(!accepts_event(3, 4, 9, 9));
+        assert!(!accepts_event(4, 4, 8, 9));
+    }
+
+    #[test]
+    fn running_turn_blocks_composer_send() {
+        let mut turn_states = HashMap::new();
+        let running_event = parse_turn_status_notification(&json!({
+            "jsonrpc":"2.0",
+            "method":"turn/started",
+            "params":{"threadId":"t1","turnId":"r1"}
+        }))
+        .expect("valid turn/started notification");
+        apply_turn_status(&mut turn_states, running_event);
+        let running = turn_states
+            .get("t1")
+            .is_some_and(|state| state.status == TurnStatus::Running);
+        assert!(running);
+        let completed_event = parse_turn_status_notification(&json!({
+            "jsonrpc":"2.0",
+            "method":"turn/completed",
+            "params":{"threadId":"t1","turnId":"r1","status":"completed"}
+        }))
+        .expect("valid turn/completed notification");
+        apply_turn_status(&mut turn_states, completed_event);
+        assert!(
+            !turn_states
+                .get("t1")
+                .is_some_and(|state| state.status == TurnStatus::Running)
+        );
+    }
+
+    #[test]
+    fn stale_connection_or_request_events_are_rejected() {
+        assert!(accepts_event(4, 4, 9, 9));
+        assert!(!accepts_event(3, 4, 9, 9));
+        assert!(!accepts_event(4, 4, 8, 9));
+    }
+
+    #[test]
+    fn response_router_rejects_notifications_and_other_request_ids() {
+        assert!(response_result(json!({"jsonrpc":"2.0","method":"item/created"}), 1).is_err());
+        assert!(response_result(json!({"jsonrpc":"2.0","id":2,"result":{}}), 1).is_err());
+        assert_eq!(
+            response_result(json!({"jsonrpc":"2.0","id":1,"result":{"ok":true}}), 1).unwrap()["ok"],
+            true
+        );
+        assert!(
+            response_result(
+                json!({"jsonrpc":"2.0","id":1,"result":null,"error":{"code":-1}}),
+                1
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn frame_reader_routes_interleaved_notifications_without_consuming_response() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/renamed\",\"params\":{\"threadId\":\"t1\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/archived\",\"params\":{\"threadId\":\"t2\"}}\n"
+        );
+        let reader =
+            thread::spawn(move || read_frames(input.as_bytes(), sender, notification_sender));
+        let response = receiver.recv().expect("response").expect("valid response");
+        assert_eq!(
+            response_result(response, 1).expect("matched response")["ok"],
+            true
+        );
+        assert_eq!(
+            notifications.recv().expect("notification")["method"],
+            "thread/renamed"
+        );
+        assert_eq!(
+            notifications.recv().expect("notification")["method"],
+            "thread/archived"
+        );
+        assert!(receiver.recv().expect("EOF").is_err());
+        reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn frame_reader_applies_backpressure_to_bounded_notification_queue() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notifications) = mpsc::sync_channel(1);
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/renamed\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/archived\",\"params\":{}}\n"
+        );
+        let reader =
+            thread::spawn(move || read_frames(input.as_bytes(), sender, notification_sender));
+        assert_eq!(
+            notifications.recv().expect("first notification")["method"],
+            "thread/renamed"
+        );
+        assert_eq!(
+            notifications.recv().expect("second notification")["method"],
+            "thread/archived"
+        );
+        assert!(receiver.recv().expect("EOF").is_err());
+        reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn thread_read_projection_is_bounded_and_ignores_sensitive_fields() {
+        let response = json!({
+            "thread": {"id":"thread-1","title":"Backend role","cwd":"/private"},
+            "items": [{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"hello","toolArguments":{"secret":"hidden"}}]
+        });
+        let detail = parse_thread_detail(&response, "thread-1").expect("valid detail");
+        assert_eq!(detail.title, "Backend role");
+        assert_eq!(detail.items[0].text, "hello");
+        assert!(parse_thread_detail(&response, "thread-2").is_err());
+        let wrong_item = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [{"threadId":"thread-2","kind":"userMessage","text":"wrong"}]
+        });
+        assert!(parse_thread_detail(&wrong_item, "thread-1").is_err());
+        let wrong_tail = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [
+                {"threadId":"thread-1","kind":"userMessage","text":"first"},
+                {"threadId":"thread-2","kind":"userMessage","text":"wrong tail"}
+            ]
+        });
+        assert!(parse_thread_detail(&wrong_tail, "thread-1").is_err());
+        let oversized = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [{"threadId":"thread-1","kind":"userMessage","text":"x".repeat(1024 * 1024)}]
+        });
+        assert!(parse_thread_detail(&oversized, "thread-1").is_err());
+    }
+
+    #[test]
+    fn thread_read_projection_limits_item_count_and_text() {
+        let items = (0..MAX_DETAIL_ITEMS + 1)
+            .map(|index| {
+                json!({
+                    "threadId":"thread-1","kind":"agentMessage","text":format!("message {index}")
+                })
+            })
+            .collect::<Vec<_>>();
+        let response = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": items
+        });
+        let detail = parse_thread_detail(&response, "thread-1").expect("bounded detail");
+        assert!(detail.truncated);
+        assert_eq!(detail.items.len(), MAX_DETAIL_ITEMS);
+        assert!(
+            detail
+                .items
+                .iter()
+                .all(|item| item.text.chars().count() <= MAX_DETAIL_ITEM_CHARS)
+        );
+        let long_item = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [{"threadId":"thread-1","kind":"agentMessage","text":"x".repeat(MAX_DETAIL_ITEM_CHARS + 10)}]
+        });
+        let detail = parse_thread_detail(&long_item, "thread-1").expect("truncated detail");
+        assert!(detail.truncated);
+        assert_eq!(detail.items[0].text.chars().count(), MAX_DETAIL_ITEM_CHARS);
+    }
+
+    #[test]
+    fn snapshot_header_requires_empty_items_and_bounded_metadata() {
+        let response = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [],
+            "snapshotId":"0123456789abcdef0123456789abcdef",
+            "itemCount":2
+        });
+        let header = parse_snapshot_header(&response, "thread-1").expect("valid snapshot header");
+        assert_eq!(header.1, "0123456789abcdef0123456789abcdef");
+        assert_eq!(header.2, 2);
+        assert!(
+            parse_snapshot_header(
+                &json!({
+                    "thread":{"id":"thread-1","title":"title"}, "items":[],
+                    "snapshotId":"bad", "itemCount":2
+                }),
+                "thread-1"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_snapshot_header(
+                &json!({
+                    "thread":{"id":"thread-1","title":"title"}, "items":[{"id":"x"}],
+                    "snapshotId":"0123456789abcdef0123456789abcdef", "itemCount":2
+                }),
+                "thread-1"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn paged_items_require_identity_and_preserve_cursor() {
+        let response = json!({
+            "items":[{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"hello"}],
+            "nextCursor":"cursor-1"
+        });
+        let page = parse_thread_page(&response, "thread-1").expect("valid page");
+        assert_eq!(page.items[0].id, "item-1");
+        assert_eq!(page.next_cursor.as_deref(), Some("cursor-1"));
+        assert!(parse_thread_page(&json!({
+            "items":[{"id":"item-1","threadId":"thread-2","kind":"userMessage","text":"bad"}],
+            "nextCursor":null
+        }), "thread-1").is_err());
+        assert!(parse_thread_page(&json!({
+            "items":[{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"a"},
+                      {"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"b"}],
+            "nextCursor":null
+        }), "thread-1").is_err());
+    }
+
+    #[test]
+    fn page_append_rejects_count_mismatch_and_duplicate_ids() {
+        let mut detail = ThreadDetail {
+            id: "thread-1".into(),
+            title: "title".into(),
+            items: vec![],
+            truncated: false,
+            snapshot_id: "0123456789abcdef0123456789abcdef".into(),
+            item_count: 2,
+            loaded_item_count: 0,
+            next_cursor: None,
+            seen_item_ids: std::collections::HashSet::new(),
+            seen_cursors: std::collections::HashSet::new(),
+        };
+        let page = parse_thread_page(
+            &json!({
+                "items":[{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"a"}],
+                "nextCursor":"cursor-1"
+            }),
+            "thread-1",
+        )
+        .expect("first page");
+        append_thread_page(&mut detail, page).expect("append first page");
+        assert_eq!(detail.loaded_item_count, 1);
+        let duplicate = ThreadPage {
+            items: vec![DetailItem {
+                id: "item-1".into(),
+                label: "用户".into(),
+                text: "a".into(),
+            }],
+            next_cursor: None,
+            raw_count: 1,
+        };
+        assert!(append_thread_page(&mut detail, duplicate).is_err());
+    }
+
+    #[test]
+    fn notification_parser_accepts_only_known_thread_notifications() {
+        assert!(
+            is_thread_notification(&json!({"jsonrpc":"2.0","method":"thread/created","params":{}}))
+                .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({"jsonrpc":"2.0","method":"item/created","params":{}}))
+                .unwrap()
+        );
+        assert!(
+            is_thread_notification(
+                &json!({"jsonrpc":"2.0","id":1,"method":"thread/created","params":{}})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn approval_notifications_require_object_params() {
+        assert!(
+            is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"approval/requested",
+                "params":{"approvalId":"a1"}
+            }))
+            .unwrap()
+        );
+        assert!(
+            is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"approval/decided",
+                "params":{"approval":{"approvalId":"a1"}}
+            }))
+            .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({"jsonrpc":"2.0","method":"approval/requested"}))
+                .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"approval/requested",
+                "params":"nope"
+            }))
+            .unwrap()
+        );
+    }
+}
