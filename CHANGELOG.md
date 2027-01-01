@@ -1,3 +1,7 @@
+## 0.2.0-rc.1722 - 2027-01-01
+
+- 修复冷启动首次请求被错误判定为连接代际变化（[Issue #5610](https://github.com/can4hou6joeng4/boss-harness/issues/5610)）：首次握手前发起的请求复用同一 ready client，握手期间并发请求共享同一连接；已建立连接的重连与断连仍拒绝旧代际请求；补充离线连接契约回归。候选号不代表已发布。
+
 ## 0.2.0-rc.1721 - 2027-01-01
 
 - 修复预压缩 provider attempt 在取消或流异常后缺少 `context_summary_usage` 归属（[Issue #4850](https://github.com/can4hou6joeng4/boss-harness/issues/4850)）：已发起的摘要请求即使没有终态 usage 也记录一次 `usage=null` 的未上报 attempt，保留取消 / 失败状态，不伪造零用量；补充离线契约回归。候选号不代表已发布。

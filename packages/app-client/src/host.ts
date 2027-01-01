@@ -211,9 +211,13 @@ export class HarnessHostConnection {
   async request<T>(method: string, params?: unknown): Promise<T> {
     const generation = this.#generation;
     const started = this.#client;
+    // 冷启动或首次握手中的调用应复用同一 flight；只有已经完成过握手的
+    // 请求才需要把起始代际与客户端固定下来，避免正常的首次建连被误判为重连。
+    const established = this.#wasReady || started !== null || this.#state === "ready";
     await this.ensureReady();
     const client = this.#client;
-    if (!client || this.#state !== "ready" || client !== started || this.#generation !== generation) {
+    if (!client || this.#state !== "ready" ||
+        (established && (client !== started || this.#generation !== generation))) {
       throw new Error("harness connection changed before request");
     }
     if (method === "approval/respond" && object(params) && typeof params.approvalId === "string") {
