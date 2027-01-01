@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 from boss_harness.application import ApplicationService, _user_skills_root  # noqa: E402
+from boss_harness.compaction import CompactionPolicy  # noqa: E402
 from boss_harness.external_context import EXTERNAL_CONTEXT_POLICY  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
@@ -44,6 +45,8 @@ ENVIRONMENT_KEYS = (
     "BOSS_HARNESS_APPROVAL_TIMEOUT", "BOSS_HARNESS_ATTACHMENT_MAX_BYTES",
     "BOSS_HARNESS_ATTACHMENT_MAX_OBJECTS", "BOSS_CLI_BIN", "BOSS_CLI_DATA_DIR",
     "BOSS_HARNESS_BROWSER_SOURCE", "BOSS_HARNESS_MODEL_CALLS_DISABLED",
+    "BOSS_HARNESS_CODEX_CONFIG", "CODEX_HOME", "BOSS_HARNESS_OPENAI_BASE_URL",
+    "BOSS_HARNESS_OPENAI_API_KEY", "BOSS_HARNESS_OPENAI_MODEL",
 )
 CONTEXT_READ = (
     '        preview = any(key in params for key in ("input", "model", "skillIds", "attachmentIds"))',
@@ -172,9 +175,10 @@ class _Workspace:
     def service(self, config: ModelConfig | None = None, **kwargs) -> ApplicationService:
         server = JsonRpcServer()
         server._out = io.StringIO()
+        provider = kwargs.pop("provider", None)
         service = ApplicationService(server, self.state,
                                      config or ModelConfig(provider="none", model="none"),
-                                     None, workspace=self.workspace, **kwargs)
+                                     provider, workspace=self.workspace, **kwargs)
         service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
                                "protocolVersion": "0.2.0"})
         service.on_initialized(None)
@@ -482,6 +486,31 @@ def _context_checks() -> int:
                                      "会话不存在", "未知线程")
         finally:
             service.close()
+
+    # 摘要策略显式切到 OpenAI 时，summaryAvailable 必须反映初始化时已解析的线路目录。
+    # 缺少端点 / 凭据不得误报可用；完整环境配置应保持可用，且预算读取不重新解析线路。
+    for openai_environment, expected, label in (
+        ({}, False, "缺少 OpenAI 配置"),
+        ({"BOSS_HARNESS_OPENAI_BASE_URL": "https://openai.example/v1",
+          "BOSS_HARNESS_OPENAI_API_KEY": "openai-probe-key",
+          "BOSS_HARNESS_OPENAI_MODEL": "summary-demo"}, True, "完整 OpenAI 配置"),
+    ):
+        with TemporaryDirectory() as directory, _clean_environment({
+            "BOSS_HARNESS_CODEX_CONFIG": str(Path(directory) / "missing-codex.toml"),
+            **openai_environment,
+        }):
+            workspace = _Workspace(directory)
+            service = workspace.service(
+                ModelConfig(provider="anthropic", model="anthropic-demo"),
+                provider=object(), provider_factory=lambda config: object(),
+                compaction_policy=CompactionPolicy(provider="openai"),
+            )
+            try:
+                thread_id = service.on_thread_start({})["thread"]["id"]
+                result = service.on_context_read({"threadId": thread_id})
+                checked += _expect_value(result["summaryAvailable"], expected, label)
+            finally:
+                service.close()
 
     # 祖先 .boss-harness 是符号链接：上下文预算只标记不可读，不把外部说明送入请求。
     with TemporaryDirectory() as directory, _clean_environment():

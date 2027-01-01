@@ -78,6 +78,22 @@ def _check_guide(npm_version: str, python_version: str) -> None:
         raise ValueError(f"{path} 的源码版本行不是 {expected}")
 
 
+def _check_native_version(npm_version: str) -> None:
+    cargo = _read("native/desktop/Cargo.toml", tomllib.loads)
+    package = cargo.get("package") if isinstance(cargo, dict) else None
+    _check_version(package.get("version") if isinstance(package, dict) else None,
+                   npm_version, "native/desktop/Cargo.toml 的 package.version")
+
+    lock = _read("native/desktop/Cargo.lock", tomllib.loads)
+    packages = lock.get("package") if isinstance(lock, dict) else None
+    native = [entry for entry in packages or []
+              if isinstance(entry, dict) and entry.get("name") == "boss-harness-native"]
+    if len(native) != 1:
+        raise ValueError("native/desktop/Cargo.lock 必须包含唯一的 boss-harness-native 包")
+    _check_version(native[0].get("version"), npm_version,
+                   "native/desktop/Cargo.lock 的 boss-harness-native 记录")
+
+
 def _candidate_key(version: str) -> tuple[int, int, int, int, int]:
     """把 MAJOR.MINOR.PATCH 或 MAJOR.MINOR.PATCH-rc.N 归一成完整 SemVer 排序键。
 
@@ -318,6 +334,7 @@ def check_versions() -> str:
     _check_version(project.get("version") if isinstance(project, dict) else None,
                    python_version, "harness/pyproject.toml 的 project.version")
     _check_version(_runtime_version(), python_version, "harness/src/boss_harness/__init__.py 的 __version__")
+    _check_native_version(npm_version)
     _check_changelog(npm_version)
     _check_guide(npm_version, python_version)
     return python_version
