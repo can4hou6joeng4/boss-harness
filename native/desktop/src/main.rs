@@ -33,6 +33,7 @@ mod reasoning;
 mod skill_write;
 mod skills;
 mod stream;
+mod task_check;
 mod thread_archive;
 mod thread_rename;
 mod thread_search;
@@ -145,6 +146,10 @@ use reasoning::{
     reasoning_read_params, reasoning_set_params,
 };
 use stream::{StreamDelta, StreamState};
+use task_check::{
+    TASK_CHECK_BUSY, TASK_CHECK_INVALID_ID, TaskCheck, TaskKind, accepts_task_check,
+    parse_task_check, task_check_error_text, task_read_params, valid_task_id,
+};
 use thread_archive::{
     archive_error_text, parse_thread_archive_response, parse_thread_unarchive_response,
     remove_thread_row, thread_archive_params, unarchive_error_text,
@@ -221,6 +226,7 @@ enum WorkbenchView {
     Context,
     Usage,
     Export,
+    TaskCheck,
     Skills,
     Search,
 }
@@ -501,6 +507,13 @@ enum ApprovalState {
 }
 
 #[derive(Clone, Debug)]
+enum TaskCheckState {
+    Idle,
+    Loading,
+    Loaded(TaskCheck),
+    Failed(String),
+}
+
 enum ExportState {
     Idle,
     Loading,
@@ -769,6 +782,13 @@ enum WorkerCommand {
         request: ExportRequest,
         request_id: u64,
     },
+    ReadTaskCheck {
+        generation: u64,
+        thread_id: String,
+        kind: TaskKind,
+        id: String,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1002,6 +1022,14 @@ enum UiEvent {
         request: ExportRequest,
         request_id: u64,
         result: Result<ExportPreview, RpcError>,
+    },
+    TaskCheckRead {
+        generation: u64,
+        thread_id: String,
+        kind: TaskKind,
+        id: String,
+        request_id: u64,
+        result: Result<TaskCheck, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -2043,6 +2071,22 @@ impl HarnessProcess {
         )?;
         parse_export_response(&response, thread_id, request)
             .map_err(|message| RpcError::message(message.as_str()))
+    }
+
+    fn read_task_check(
+        &mut self,
+        thread_id: &str,
+        kind: TaskKind,
+        id: &str,
+    ) -> Result<TaskCheck, String> {
+        let response = self
+            .request_with_error(
+                "task/read",
+                task_read_params(thread_id, kind, id),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| task_check_error_text(&error).to_owned())?;
+        parse_task_check(&response, thread_id, kind, id)
     }
 
     fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
@@ -4409,6 +4453,31 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         generation,
                         thread_id,
                         request,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadTaskCheck {
+                generation: requested,
+                thread_id,
+                kind,
+                id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| "Harness 宿主不可用".to_owned())
+                        .and_then(|child| child.read_task_check(&thread_id, kind, &id));
+                    let _ = events.send(UiEvent::TaskCheckRead {
+                        generation,
+                        thread_id,
+                        kind,
+                        id,
                         request_id,
                         result,
                     });
@@ -7091,6 +7160,10 @@ struct NativeApp {
     export_confirmed_tools: bool,
     export_state: ExportState,
     export_request_id: u64,
+    task_check_kind: TaskKind,
+    task_check_id: String,
+    task_check_state: TaskCheckState,
+    task_check_request_id: u64,
     thread_export: bool,
     branch_summary_state: BranchSummaryState,
     branch_summary_request_id: u64,
@@ -7239,6 +7312,10 @@ impl NativeApp {
             export_confirmed_tools: false,
             export_state: ExportState::Idle,
             export_request_id: 0,
+            task_check_kind: TaskKind::Turn,
+            task_check_id: String::new(),
+            task_check_state: TaskCheckState::Idle,
+            task_check_request_id: 0,
             thread_export: false,
             branch_summary_state: BranchSummaryState::Idle,
             branch_summary_request_id: 0,
@@ -7279,6 +7356,11 @@ impl NativeApp {
         }
     }
 
+    fn reset_task_check(&mut self) {
+        self.task_check_request_id = self.task_check_request_id.wrapping_add(1);
+        self.task_check_state = TaskCheckState::Idle;
+    }
+
     fn reset_export(&mut self) {
         self.export_request_id = self.export_request_id.wrapping_add(1);
         self.export_state = ExportState::Idle;
@@ -7310,6 +7392,7 @@ impl NativeApp {
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.reset_usage();
         self.reset_export();
+        self.reset_task_check();
         self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -7370,6 +7453,7 @@ impl NativeApp {
         self.reset_reasoning();
         self.reset_usage();
         self.reset_export();
+        self.reset_task_check();
         self.reset_branch_summary();
         self.reset_instructions();
         let request_id = self.request_id;
@@ -7681,6 +7765,7 @@ impl App for NativeApp {
                         self.reset_branch_summary();
                         self.session_branch_summary_read = false;
                         self.reset_export();
+                        self.reset_task_check();
                         self.thread_export = false;
                     }
                     let failed_queue_get_target =
@@ -9033,6 +9118,31 @@ impl App for NativeApp {
                         Err(error) => ExportState::Failed(export_error_text(&error).to_owned()),
                     };
                 }
+                UiEvent::TaskCheckRead {
+                    generation,
+                    thread_id,
+                    kind,
+                    id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_task_check(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.task_check_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) || self.task_check_kind != kind
+                        || self.task_check_id != id
+                    {
+                        continue;
+                    }
+                    self.task_check_state = match result {
+                        Ok(task) => TaskCheckState::Loaded(task),
+                        Err(message) => TaskCheckState::Failed(message),
+                    };
+                }
                 UiEvent::UsageRead {
                     generation,
                     thread_id,
@@ -9443,6 +9553,7 @@ impl App for NativeApp {
         let mut context_edit_open = false;
         let mut refresh_usage = false;
         let mut refresh_export = false;
+        let mut task_check_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
         let mut branch_summary_open = self.branch_summary_entry.is_some();
@@ -9580,6 +9691,7 @@ impl App for NativeApp {
                             (WorkbenchView::Context, "上下文预算"),
                             (WorkbenchView::Usage, "用量"),
                             (WorkbenchView::Export, "导出预览"),
+                            (WorkbenchView::TaskCheck, "任务核对"),
                             (WorkbenchView::Skills, "技能目录"),
                             (WorkbenchView::Search, "会话搜索"),
                         ];
@@ -9740,6 +9852,15 @@ impl App for NativeApp {
                                     &mut self.export_include_tools,
                                     &mut self.export_confirmed_tools,
                                     &mut refresh_export,
+                                );
+                            }
+                            WorkbenchView::TaskCheck => {
+                                task_check_submit = render_task_check_panel(
+                                    ui,
+                                    self.selected_thread.as_deref(),
+                                    &mut self.task_check_kind,
+                                    &mut self.task_check_id,
+                                    &self.task_check_state,
                                 );
                             }
                             WorkbenchView::Skills => skills_action = self.skills.render(ui),
@@ -10771,6 +10892,30 @@ impl App for NativeApp {
                         .is_err()
                     {
                         self.export_state = ExportState::Failed(EXPORT_UNSUPPORTED.to_owned());
+                    }
+                }
+            }
+        }
+        if task_check_submit && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                if !valid_task_id(&self.task_check_id) {
+                    self.task_check_state =
+                        TaskCheckState::Failed(TASK_CHECK_INVALID_ID.to_owned());
+                } else {
+                    self.task_check_request_id = self.task_check_request_id.wrapping_add(1);
+                    self.task_check_state = TaskCheckState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadTaskCheck {
+                            generation: self.generation,
+                            thread_id,
+                            kind: self.task_check_kind,
+                            id: self.task_check_id.clone(),
+                            request_id: self.task_check_request_id,
+                        })
+                        .is_err()
+                    {
+                        self.task_check_state = TaskCheckState::Failed(TASK_CHECK_BUSY.to_owned());
                     }
                 }
             }
@@ -12610,6 +12755,235 @@ mod tests {
             .unwrap()
         );
     }
+}
+
+fn task_check_display(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| {
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{206f}'
+                )
+        })
+        .collect()
+}
+
+fn task_check_status_label(status: &str, kind: TaskKind) -> String {
+    if status == "cancelled" && kind == TaskKind::Queue {
+        return "已撤回".to_owned();
+    }
+    let label = match status {
+        "running" => "运行中",
+        "completed" => "已完成",
+        "interrupted" => "已中断",
+        "blocked" => "已阻断",
+        "error" => "已失败",
+        "queued" => "排队中",
+        "delivering" => "正在投递",
+        "delivered" => "已投递",
+        "paused" => "已暂停",
+        "cancelled" => "已取消",
+        "failed" => "已失败",
+        "conflict" => "记录冲突",
+        "unknown" => "未知",
+        _ => return format!("「{}」", task_check_display(status)),
+    };
+    label.to_owned()
+}
+
+fn task_check_ownership_label(ownership: &str) -> &'static str {
+    match ownership {
+        "root" => "根任务",
+        "resolved" => "已解析",
+        "unassigned" => "未分配",
+        "unresolved" => "未解析",
+        "conflict" => "冲突",
+        "independent" => "独立",
+        _ => "未知",
+    }
+}
+
+fn task_check_recovery_label(policy: &str) -> &'static str {
+    match policy {
+        "process_owned" => "当前进程持有；退出后不自动重放",
+        "manual_review" => "人工复核；不自动恢复",
+        "queue_pending" => "队列待投递",
+        "closed" => "已关闭；无需恢复",
+        _ => "未知",
+    }
+}
+
+fn task_check_relation_label(relation: &str) -> &'static str {
+    match relation {
+        "input_queue" => "来源队列",
+        "steering_input" => "转向输入",
+        "queue_candidate" => "候选队列",
+        "delivered_as" => "已投递为",
+        "targets" => "指向",
+        "turn_candidate" => "候选回合",
+        "summary_child" => "摘要子任务",
+        "summary_candidate" => "候选摘要",
+        "owner_turn" => "归属回合",
+        _ => "未知",
+    }
+}
+
+fn task_check_phase_label(name: &str) -> &'static str {
+    match name {
+        "admission" => "准入",
+        "prepare" => "准备",
+        "model_request" => "模型请求",
+        "tool_execution" => "工具执行",
+        "finish" => "收尾",
+        _ => "未知",
+    }
+}
+
+fn task_check_phase_status_label(status: &str) -> &'static str {
+    match status {
+        "running" => "运行中",
+        "completed" => "已完成",
+        "interrupted" => "已中断",
+        "blocked" => "已阻断",
+        "error" => "已失败",
+        _ => "未知",
+    }
+}
+
+fn render_task_check_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    kind: &mut TaskKind,
+    id: &mut String,
+    state: &TaskCheckState,
+) -> bool {
+    ui.text("任务核对（只读，不恢复、不重放、不取消任务）");
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后核对任务");
+        return false;
+    }
+    ui.row().gap(8).children(|ui| {
+        for (value, label) in [
+            (TaskKind::Turn, "回合"),
+            (TaskKind::Queue, "队列项"),
+            (TaskKind::Compaction, "摘要任务"),
+        ] {
+            let button = ui.button(label);
+            let button = if *kind == value {
+                button.primary()
+            } else {
+                button
+            };
+            if button.clicked() && *kind != value {
+                *kind = value;
+            }
+        }
+    });
+    ui.text_input(id).placeholder("任务标识");
+    let valid = valid_task_id(id);
+    if !id.is_empty() && !valid {
+        ui.text("标识需以字母或数字开头，仅含字母、数字、下划线和连字符，最长 128 个字符。");
+    }
+    let busy = matches!(state, TaskCheckState::Loading);
+    let mut submit = false;
+    if ui
+        .button("核对任务")
+        .loading(busy)
+        .disabled(busy || !valid)
+        .clicked()
+        && !busy
+        && valid
+    {
+        submit = true;
+    }
+    match state {
+        TaskCheckState::Idle => {}
+        TaskCheckState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在核对持久记录…");
+            });
+        }
+        TaskCheckState::Failed(message) => {
+            ui.alert(message.as_str()).danger().title("任务核对失败");
+        }
+        TaskCheckState::Loaded(task) => {
+            ui.text(format!(
+                "持久状态：{} · 归属：{}",
+                task_check_status_label(&task.status, task.locator.kind),
+                task_check_ownership_label(task.ownership)
+            ));
+            ui.text(format!(
+                "执行 owner：{} · 恢复策略：{}",
+                if task.runtime_owned {
+                    "当前进程持有"
+                } else {
+                    "当前进程未持有"
+                },
+                task_check_recovery_label(task.recovery_policy)
+            ));
+            if let Some(phase) = &task.phase {
+                let reason = match &phase.recovery_reason {
+                    Some(reason) => format!(" · 恢复原因 {}", task_check_display(reason)),
+                    None => String::new(),
+                };
+                let restarts = if phase.restart_limit == 0 {
+                    "不自动重启".to_owned()
+                } else {
+                    format!("自动重启上限 {} 次", phase.restart_limit)
+                };
+                ui.text(format!(
+                    "任务阶段：{} · {} · 第 {} 次尝试 · {}{}",
+                    task_check_phase_label(phase.name),
+                    task_check_phase_status_label(phase.status),
+                    phase.attempt,
+                    restarts,
+                    reason
+                ));
+            }
+            if task.relations.is_empty() {
+                ui.text("已验证关联：无");
+            } else {
+                for relation in task.relations.iter().take(8) {
+                    let target = match &relation.task {
+                        Some(target) => format!(
+                            " · {}/{}",
+                            target.kind.as_str(),
+                            task_check_display(&target.id)
+                        ),
+                        None => String::new(),
+                    };
+                    ui.text(format!(
+                        "关联：{} · {}{}",
+                        task_check_relation_label(relation.relation),
+                        task_check_ownership_label(relation.ownership),
+                        target
+                    ));
+                }
+                if task.relations.len() > 8 {
+                    ui.text(format!(
+                        "其余 {} 项关联未展开；核对不改变任务状态。",
+                        task.relations.len() - 8
+                    ));
+                }
+            }
+            if task.relations_truncated {
+                ui.text("关联已由内核按上限截断，清单不完整。");
+            }
+            if let Some(count) = task.terminal_compactions {
+                ui.text(format!(
+                    "历史窗口：最近 {count} 个摘要终态；检查点关联持久化。"
+                ));
+            }
+        }
+    }
+    submit
 }
 
 fn render_export_panel(
