@@ -3060,13 +3060,13 @@ class ApplicationService:
 
     def _record_compaction_usage(self, job: dict, prepared: ModelRequest, budget: dict,
                                  fragment: Any, planner: SummaryPlanner, index: int,
-                                 assistant: AssistantMessage, *, failure_code: str | None = None) -> None:
+                                 assistant: AssistantMessage | None, *, failure_code: str | None = None) -> None:
         """Persist terminal usage (null when unreported) even when summary content is rejected."""
         config: ModelConfig = job["config"]
         payload = {
             "jobId": job["jobId"], "provider": config.provider, "model": prepared.model,
-            "usage": asdict(assistant.usage) if assistant.usage is not None else None,
-            "stopReason": assistant.stop_reason, "eligible": False,
+            "usage": asdict(assistant.usage) if assistant is not None and assistant.usage is not None else None,
+            "stopReason": assistant.stop_reason if assistant is not None else None, "eligible": False,
             "requestFingerprint": request_fingerprint(config.provider, prepared), "budget": budget,
             "fragmentIndex": index, "sourceStart": fragment.start, "sourceEnd": fragment.end,
             "sourceCharacters": len(planner.source), "sourceTextDigest": planner.source_digest,
@@ -3119,6 +3119,12 @@ class ApplicationService:
                 try:
                     assistant = self._stream_compaction(job["provider"], prepared, job["cancel"],
                                                         character_limit=planner.character_limit)
+                except _CompactionCancelled:
+                    # 取消可能发生在 provider 只发出部分事件后；该 attempt 已计数，
+                    # 但没有终态 usage 时仍须留下一次未上报记录。
+                    self._record_compaction_usage(job, prepared, budget, fragment, planner, index,
+                                                  None, failure_code="COMPACTION_CANCELLED")
+                    raise
                 except _CompactionFailure as exc:
                     if exc.assistant is not None:
                         # 终态响应即使未上报 usage 也记为一次请求（usage 为 null），不伪造全零。
@@ -3127,6 +3133,12 @@ class ApplicationService:
                     if exc.code == "COMPACTION_SUMMARY_TRUNCATED":
                         truncated = exc
                         break
+                    raise
+                except Exception:
+                    # provider stream 的普通异常没有可用终态 usage；保留原异常语义，
+                    # 同时记录一次 usage=null 的已发起 attempt。
+                    self._record_compaction_usage(job, prepared, budget, fragment, planner, index,
+                                                  None, failure_code="COMPACTION_PROVIDER_ERROR")
                     raise
                 self._record_compaction_usage(job, prepared, budget, fragment, planner, index, assistant)
                 truncated = None

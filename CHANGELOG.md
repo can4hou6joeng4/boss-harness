@@ -1,3 +1,7 @@
+## 0.2.0-rc.1721 - 2027-01-01
+
+- 修复预压缩 provider attempt 在取消或流异常后缺少 `context_summary_usage` 归属（[Issue #4850](https://github.com/can4hou6joeng4/boss-harness/issues/4850)）：已发起的摘要请求即使没有终态 usage 也记录一次 `usage=null` 的未上报 attempt，保留取消 / 失败状态，不伪造零用量；补充离线契约回归。候选号不代表已发布。
+
 ## 0.2.0-rc.1720 - 2027-01-01
 
 - 修复预压缩 checkpoint 已提交但提交后刷新失败时的恢复语义（[Issue #5607](https://github.com/can4hou6joeng4/boss-harness/issues/5607)，关联 [Issue #4850](https://github.com/can4hou6joeng4/boss-harness/issues/4850)）：保留已构造的压缩请求、清除已消费的 ready 任务，不把已持久化 checkpoint 当成未提交失败，也不触发重复摘要；新增提交后读取失败的离线契约回归。候选号不代表已发布。
