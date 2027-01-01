@@ -14,6 +14,7 @@ use cpui_notify::{Notification, Notifications, Permission};
 use serde_json::{Value, json};
 
 mod capability;
+mod compact_plan;
 mod composer;
 mod composer_skills;
 mod context_panel;
@@ -60,6 +61,10 @@ use branch_summary::{
 };
 use capability::{
     CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
+};
+use compact_plan::{
+    COMPACT_PLAN_BUSY, COMPACT_PLAN_UNSUPPORTED, CompactionPlan, accepts_compact_plan,
+    compact_plan_error_text, compact_plan_params, parse_compact_plan,
 };
 use composer::{
     TurnStartErrorKind, classify_turn_interrupt_error, classify_turn_start_error,
@@ -506,6 +511,13 @@ enum UsageState {
 }
 
 #[derive(Clone, Debug)]
+enum CompactPlanState {
+    Idle,
+    Loading,
+    Loaded(CompactionPlan),
+    Failed(String),
+}
+
 enum ContextState {
     Idle,
     Loading,
@@ -669,6 +681,11 @@ enum WorkerCommand {
         request_id: u64,
     },
     ReadCapabilities {
+        request_id: u64,
+    },
+    ReadCompactPlan {
+        generation: u64,
+        thread_id: String,
         request_id: u64,
     },
     ReadContext {
@@ -915,6 +932,12 @@ enum UiEvent {
         request: ExportRequest,
         request_id: u64,
         result: Result<ExportPreview, RpcError>,
+    },
+    CompactPlanRead {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<CompactionPlan, RpcError>,
     },
     ContextRead {
         generation: u64,
@@ -1839,6 +1862,16 @@ impl HarnessProcess {
             .map_err(capability_request_error)
             .and_then(|response| parse_tools(&response).map_err(CapabilityRpcError::Failed));
         (config, tools)
+    }
+
+    fn read_compact_plan(&mut self, thread_id: &str) -> Result<CompactionPlan, RpcError> {
+        let response = self.request_with_error(
+            "context/compact/plan",
+            compact_plan_params(thread_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_compact_plan(&response, thread_id)
+            .map_err(|message| RpcError::message(message.as_str()))
     }
 
     fn read_context(&mut self, thread_id: &str) -> Result<ContextSnapshot, String> {
@@ -4075,6 +4108,27 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadCompactPlan {
+                generation: requested,
+                thread_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主不可用"))
+                        .and_then(|child| child.read_compact_plan(&thread_id));
+                    let _ = events.send(UiEvent::CompactPlanRead {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadContext {
                 generation: requested,
                 thread_id,
@@ -5340,6 +5394,8 @@ fn render_context_panel(
     refresh_instructions: &mut bool,
     session_branch_summary_read: bool,
     branch_summary_request: &mut Option<String>,
+    compact_plan_state: &CompactPlanState,
+    compact_plan_request: &mut bool,
 ) {
     if selected_thread.is_none() {
         ui.text("选择一个会话后查看上下文预算");
@@ -5352,6 +5408,14 @@ fn render_context_panel(
             ..
         }
     );
+    if ui
+        .button("预览压缩计划")
+        .aria_label("预览压缩计划")
+        .loading(matches!(compact_plan_state, CompactPlanState::Loading))
+        .clicked()
+    {
+        *compact_plan_request = true;
+    }
     if ui
         .button("刷新上下文预算")
         .aria_label("刷新上下文预算")
@@ -5397,9 +5461,71 @@ fn render_context_panel(
                     session_branch_summary_read,
                     branch_summary_request,
                 );
+                render_compact_plan_panel(ui, compact_plan_state);
             });
         }
     }
+    if !matches!(state, ContextState::Loaded { .. }) {
+        render_compact_plan_panel(ui, compact_plan_state);
+    }
+}
+
+fn render_compact_plan_panel(ui: &mut Ui<'_>, state: &CompactPlanState) {
+    match state {
+        CompactPlanState::Idle => {}
+        CompactPlanState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取压缩计划…");
+            });
+        }
+        CompactPlanState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("读取压缩计划失败");
+        }
+        CompactPlanState::Loaded(plan) => {
+            ui.text("压缩计划预览（只读，不会启动或修改压缩）");
+            ui.text(format!(
+                "来源条目 {} · 保留条目 {} · 估算保留 {} token",
+                plan.source_item_count, plan.retained_item_count, plan.estimated_retained_tokens
+            ));
+            ui.text(format!(
+                "保留回合 {} · 首条保留条目 {}",
+                plan.retained_turn_ids.len(),
+                plan.first_kept_item_id.as_deref().unwrap_or("无")
+            ));
+            if plan.retention_usage_applied {
+                ui.text(format!(
+                    "已使用 {} 个用量锚点校准",
+                    plan.retention_usage_anchor_count
+                ));
+            }
+            ui.text(format!(
+                "截断到回合 {} · 来源条目 {} 至 {}",
+                compact_plan_display(&plan.through_turn_id),
+                compact_plan_display(&plan.first_item_id),
+                compact_plan_display(&plan.last_item_id)
+            ));
+        }
+    }
+}
+
+fn compact_plan_display(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| {
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{206f}'
+                )
+        })
+        .collect()
 }
 
 fn render_context_snapshot(
@@ -6408,6 +6534,8 @@ struct NativeApp {
     capability_state: CapabilityState,
     capability_request_id: u64,
     context_state: ContextState,
+    compact_plan_state: CompactPlanState,
+    compact_plan_request_id: u64,
     context_request_id: u64,
     usage_view: UsageView,
     usage_state: UsageState,
@@ -6546,6 +6674,8 @@ impl NativeApp {
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
             context_state: ContextState::Idle,
+            compact_plan_state: CompactPlanState::Idle,
+            compact_plan_request_id: 0,
             context_request_id: 0,
             usage_view: UsageView::Log,
             usage_state: UsageState::Idle,
@@ -6637,6 +6767,7 @@ impl NativeApp {
         self.approval_refresh = false;
         self.capability_state = CapabilityState::Idle;
         self.context_state = ContextState::Idle;
+        self.reset_compact_plan();
         self.usage_state = UsageState::Idle;
         self.stream_drafts.clear();
         self.notice_book.clear();
@@ -6679,6 +6810,7 @@ impl NativeApp {
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
+        self.reset_compact_plan();
         self.reset_usage();
         self.reset_export();
         self.reset_branch_summary();
@@ -6779,6 +6911,11 @@ impl NativeApp {
         self.branch_summary_request_id = self.branch_summary_request_id.wrapping_add(1);
         self.branch_summary_state = BranchSummaryState::Idle;
         self.branch_summary_entry = None;
+    }
+
+    fn reset_compact_plan(&mut self) {
+        self.compact_plan_request_id = self.compact_plan_request_id.wrapping_add(1);
+        self.compact_plan_state = CompactPlanState::Idle;
     }
 
     fn reset_instructions(&mut self) {
@@ -8360,6 +8497,29 @@ impl App for NativeApp {
                         },
                     };
                 }
+                UiEvent::CompactPlanRead {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_compact_plan(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.compact_plan_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.compact_plan_state = match result {
+                        Ok(plan) => CompactPlanState::Loaded(plan),
+                        Err(error) => {
+                            CompactPlanState::Failed(compact_plan_error_text(&error).to_owned())
+                        }
+                    };
+                }
                 UiEvent::ContextRead {
                     generation,
                     thread_id,
@@ -8533,6 +8693,7 @@ impl App for NativeApp {
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
+        let mut compact_plan_request = false;
         let mut refresh_usage = false;
         let mut refresh_export = false;
         let mut refresh_instructions = false;
@@ -8803,6 +8964,8 @@ impl App for NativeApp {
                                 &mut refresh_instructions,
                                 self.session_branch_summary_read,
                                 &mut branch_summary_request,
+                                &self.compact_plan_state,
+                                &mut compact_plan_request,
                             ),
                             WorkbenchView::Usage => render_usage_panel(
                                 ui,
@@ -9707,6 +9870,24 @@ impl App for NativeApp {
                     {
                         self.export_state = ExportState::Failed(EXPORT_UNSUPPORTED.to_owned());
                     }
+                }
+            }
+        }
+        if compact_plan_request && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.compact_plan_request_id = self.compact_plan_request_id.wrapping_add(1);
+                self.compact_plan_state = CompactPlanState::Loading;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadCompactPlan {
+                        generation: self.generation,
+                        thread_id,
+                        request_id: self.compact_plan_request_id,
+                    })
+                    .is_err()
+                {
+                    self.compact_plan_state =
+                        CompactPlanState::Failed(COMPACT_PLAN_BUSY.to_owned());
                 }
             }
         }
