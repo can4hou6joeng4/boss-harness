@@ -28,6 +28,7 @@ mod queue_remove;
 mod queue_retry;
 mod queue_steer;
 mod queue_update;
+mod reasoning;
 mod skill_write;
 mod skills;
 mod stream;
@@ -131,6 +132,11 @@ use queue_update::{
     MAX_QUEUE_INPUT_CHARS, QueueUpdateReceipt, QueueUpdateTarget, accepts_queue_update,
     parse_queue_update_response, queue_update_error_text, queue_update_params,
     queue_update_should_refresh, queue_update_target_for,
+};
+use reasoning::{
+    REASONING_BUSY, REASONING_READ_FAILED, ReasoningReceipt, ReasoningSettings, accepts_reasoning,
+    parse_reasoning_read, parse_reasoning_set_response, reasoning_error_text,
+    reasoning_read_params, reasoning_set_params,
 };
 use stream::{StreamDelta, StreamState};
 use thread_archive::{
@@ -518,6 +524,18 @@ enum CompactPlanState {
     Failed(String),
 }
 
+enum ReasoningState {
+    Idle,
+    Loading,
+    Loaded {
+        settings: ReasoningSettings,
+        busy: bool,
+        error: Option<String>,
+        uncertain: bool,
+    },
+    Failed(String),
+}
+
 enum ContextState {
     Idle,
     Loading,
@@ -681,6 +699,17 @@ enum WorkerCommand {
         request_id: u64,
     },
     ReadCapabilities {
+        request_id: u64,
+    },
+    ReadReasoning {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+    },
+    SetReasoning {
+        generation: u64,
+        thread_id: String,
+        effort: Option<String>,
         request_id: u64,
     },
     ReadCompactPlan {
@@ -932,6 +961,18 @@ enum UiEvent {
         request: ExportRequest,
         request_id: u64,
         result: Result<ExportPreview, RpcError>,
+    },
+    ReasoningRead {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<ReasoningSettings, String>,
+    },
+    ReasoningSet {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<ReasoningReceipt, RpcError>,
     },
     CompactPlanRead {
         generation: u64,
@@ -1862,6 +1903,26 @@ impl HarnessProcess {
             .map_err(capability_request_error)
             .and_then(|response| parse_tools(&response).map_err(CapabilityRpcError::Failed));
         (config, tools)
+    }
+
+    fn read_reasoning(&mut self, thread_id: &str) -> Result<ReasoningSettings, String> {
+        let response = self
+            .request("thread/reasoning/read", reasoning_read_params(thread_id))
+            .map_err(|_| REASONING_READ_FAILED.to_owned())?;
+        parse_reasoning_read(&response, thread_id)
+    }
+
+    fn set_reasoning(
+        &mut self,
+        thread_id: &str,
+        effort: Option<&str>,
+    ) -> Result<ReasoningReceipt, RpcError> {
+        let response = self.request_with_error(
+            "thread/reasoning/set",
+            reasoning_set_params(thread_id, effort),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_reasoning_set_response(&response, thread_id, effort).map_err(RpcError::from)
     }
 
     fn read_compact_plan(&mut self, thread_id: &str) -> Result<CompactionPlan, RpcError> {
@@ -4108,6 +4169,49 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadReasoning {
+                generation: requested,
+                thread_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| REASONING_READ_FAILED.to_owned())
+                        .and_then(|child| child.read_reasoning(&thread_id));
+                    let _ = events.send(UiEvent::ReasoningRead {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::SetReasoning {
+                generation: requested,
+                thread_id,
+                effort,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主不可用"))
+                        .and_then(|child| child.set_reasoning(&thread_id, effort.as_deref()));
+                    let _ = events.send(UiEvent::ReasoningSet {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadCompactPlan {
                 generation: requested,
                 thread_id,
@@ -4652,6 +4756,131 @@ fn compaction_defaults(config: &ConfigSummary) -> Option<CompactionOverride> {
         trigger_percent: u32::try_from(config.compaction_trigger_percent?).ok()?,
         keep_recent_tokens: u32::try_from(config.compaction_keep_recent_tokens?).ok()?,
     })
+}
+
+enum ReasoningAction {
+    None,
+    Close,
+    Reload,
+    Save(Option<String>),
+}
+
+fn render_reasoning_dialog(ui: &mut Ui<'_>, state: &ReasoningState) -> ReasoningAction {
+    let mut action = ReasoningAction::None;
+    let shown = ui.dialog("reasoning").title("会话推理档位").children(|ui| {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .children(|ui| {
+                let close_button = ui.button("关闭").aria_label("关闭会话推理档位").response();
+                ui.focus_on_open(&close_button);
+                if close_button.clicked() {
+                    ui.close_dialog("reasoning");
+                    action = ReasoningAction::Close;
+                }
+            });
+        match state {
+            ReasoningState::Idle | ReasoningState::Loading => {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在读取会话推理设置…");
+                });
+            }
+            ReasoningState::Failed(message) => {
+                ui.alert(message.as_str()).danger().title("读取失败");
+                if ui
+                    .button("重新读取")
+                    .aria_label("重新读取推理设置")
+                    .clicked()
+                {
+                    action = ReasoningAction::Reload;
+                }
+            }
+            ReasoningState::Loaded {
+                settings,
+                busy,
+                error,
+                uncertain,
+            } => {
+                ui.text(format!("模型：{}", settings.model));
+                ui.text(format!(
+                    "当前档位：{} · 配置默认：{}",
+                    settings.effort.as_deref().unwrap_or("默认"),
+                    settings.configured_effort.as_deref().unwrap_or("默认")
+                ));
+                ui.text(format!(
+                    "支持状态：{} · 摘要任务占用：{}",
+                    if settings.supported {
+                        "支持"
+                    } else {
+                        "不支持"
+                    },
+                    if settings.summary_active {
+                        "是"
+                    } else {
+                        "否"
+                    }
+                ));
+                ui.text(format!(
+                    "能力来源：{}{}",
+                    settings.capability_source,
+                    if settings.capability_is_estimate {
+                        "（估算）"
+                    } else {
+                        ""
+                    }
+                ));
+                if let Some(message) = error {
+                    ui.alert(message.as_str()).danger();
+                }
+                if *uncertain {
+                    ui.text("上次保存结果未确认；请重新读取核对后再操作。");
+                    if ui
+                        .button("重新读取")
+                        .aria_label("重新读取推理设置")
+                        .clicked()
+                    {
+                        action = ReasoningAction::Reload;
+                    }
+                } else {
+                    ui.row().gap(6).children(|ui| {
+                        if ui
+                            .button("默认")
+                            .aria_label("恢复配置默认推理档位")
+                            .disabled(*busy || settings.effort.is_none())
+                            .clicked()
+                        {
+                            action = ReasoningAction::Save(None);
+                        }
+                        for effort in &settings.available_efforts {
+                            let selected = settings.effort.as_deref() == Some(effort.as_str());
+                            let button = ui.button(effort);
+                            let button = if selected { button.primary() } else { button };
+                            if button
+                                .aria_label(format!("设置推理档位 {effort}"))
+                                .disabled(*busy || selected)
+                                .clicked()
+                            {
+                                action = ReasoningAction::Save(Some(effort.clone()));
+                            }
+                        }
+                    });
+                    if *busy {
+                        ui.row().gap(8).children(|ui| {
+                            ui.spinner();
+                            ui.text("正在保存…");
+                        });
+                    }
+                }
+            }
+        }
+    });
+    if shown.is_none() && ui.dialog_dismissed("reasoning") {
+        action = ReasoningAction::Close;
+    }
+    action
 }
 
 fn render_auto_compaction_dialog(ui: &mut Ui<'_>, state: &mut AutoCompactionState) -> bool {
@@ -6179,6 +6408,7 @@ fn render_detail(
     desk: Option<(&mut ApprovalDesk, &Option<String>, &Option<String>)>,
     respond: &mut Option<(String, bool)>,
     composer: Option<&mut ComposerState>,
+    reasoning_request: &mut bool,
     skill_choices: Option<&[(String, String)]>,
     skill_selection_valid: bool,
     archive: Option<(&mut Option<String>, bool)>,
@@ -6361,6 +6591,15 @@ fn render_detail(
                 }
                 ui.row().gap(8).items_center().children(|ui| {
                     if ui
+                        .button("推理档位")
+                        .aria_label("设置会话推理档位")
+                        .disabled(composer.sending)
+                        .clicked()
+                    {
+                        ui.open_dialog("reasoning");
+                        *reasoning_request = true;
+                    }
+                    if ui
                         .button("自动压缩覆盖")
                         .aria_label("设置下一回合自动压缩覆盖")
                         .disabled(composer.sending)
@@ -6534,6 +6773,9 @@ struct NativeApp {
     capability_state: CapabilityState,
     capability_request_id: u64,
     context_state: ContextState,
+    reasoning_state: ReasoningState,
+    reasoning_request_id: u64,
+    reasoning_dialog_open: bool,
     compact_plan_state: CompactPlanState,
     compact_plan_request_id: u64,
     context_request_id: u64,
@@ -6674,6 +6916,9 @@ impl NativeApp {
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
             context_state: ContextState::Idle,
+            reasoning_state: ReasoningState::Idle,
+            reasoning_request_id: 0,
+            reasoning_dialog_open: false,
             compact_plan_state: CompactPlanState::Idle,
             compact_plan_request_id: 0,
             context_request_id: 0,
@@ -6768,6 +7013,7 @@ impl NativeApp {
         self.capability_state = CapabilityState::Idle;
         self.context_state = ContextState::Idle;
         self.reset_compact_plan();
+        self.reset_reasoning();
         self.usage_state = UsageState::Idle;
         self.stream_drafts.clear();
         self.notice_book.clear();
@@ -6811,6 +7057,7 @@ impl NativeApp {
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
         self.reset_compact_plan();
+        self.reset_reasoning();
         self.reset_usage();
         self.reset_export();
         self.reset_branch_summary();
@@ -6911,6 +7158,12 @@ impl NativeApp {
         self.branch_summary_request_id = self.branch_summary_request_id.wrapping_add(1);
         self.branch_summary_state = BranchSummaryState::Idle;
         self.branch_summary_entry = None;
+    }
+
+    fn reset_reasoning(&mut self) {
+        self.reasoning_request_id = self.reasoning_request_id.wrapping_add(1);
+        self.reasoning_state = ReasoningState::Idle;
+        self.reasoning_dialog_open = false;
     }
 
     fn reset_compact_plan(&mut self) {
@@ -7106,6 +7359,7 @@ impl App for NativeApp {
                         self.composer.pending_skill_ids = None;
                         self.composer.pending_auto_compaction = None;
                         self.composer.auto_compaction.reset();
+                        self.reset_reasoning();
                         self.reset_branch_summary();
                         self.session_branch_summary_read = false;
                         self.reset_export();
@@ -8497,6 +8751,80 @@ impl App for NativeApp {
                         },
                     };
                 }
+                UiEvent::ReasoningRead {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_reasoning(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.reasoning_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.reasoning_state = match result {
+                        Ok(settings) => ReasoningState::Loaded {
+                            settings,
+                            busy: false,
+                            error: None,
+                            uncertain: false,
+                        },
+                        Err(message) => ReasoningState::Failed(message),
+                    };
+                }
+                UiEvent::ReasoningSet {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_reasoning(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.reasoning_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    let confirmed = result.is_ok();
+                    let explicit_rejection = matches!(
+                        &result,
+                        Err(error) if matches!(error.code, Some(-32602 | -32003 | -32004 | -32012))
+                    );
+                    let error = match &result {
+                        Ok(_) => None,
+                        Err(error) => Some(reasoning_error_text(error).to_owned()),
+                    };
+                    if let ReasoningState::Loaded {
+                        busy,
+                        error: state_error,
+                        uncertain,
+                        ..
+                    } = &mut self.reasoning_state
+                    {
+                        *busy = false;
+                        *state_error = error;
+                        if !confirmed && !explicit_rejection {
+                            *uncertain = true;
+                        }
+                    }
+                    if confirmed || explicit_rejection {
+                        self.reasoning_request_id = self.reasoning_request_id.wrapping_add(1);
+                        self.reasoning_state = ReasoningState::Loading;
+                        let _ = self.commands.try_send(WorkerCommand::ReadReasoning {
+                            generation: self.generation,
+                            thread_id,
+                            request_id: self.reasoning_request_id,
+                        });
+                    }
+                }
                 UiEvent::CompactPlanRead {
                     generation,
                     thread_id,
@@ -8690,6 +9018,7 @@ impl App for NativeApp {
         let mut start_queue_steer: Option<QueueSteerTarget> = None;
         let mut start_queue_retry: Option<QueueRetryTarget> = None;
         let mut refresh_approvals = false;
+        let mut reasoning_request = false;
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
@@ -8707,6 +9036,11 @@ impl App for NativeApp {
         let mut skills_action = skills::PanelAction::None;
         let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
+        if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
+            && ui.is_dialog_open("reasoning")
+        {
+            ui.close_dialog("reasoning");
+        }
         if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
             && ui.is_dialog_open("auto-compaction")
         {
@@ -8890,6 +9224,7 @@ impl App for NativeApp {
                                     }
                                     _ => None,
                                 },
+                                &mut reasoning_request,
                                 skill_choices.as_deref(),
                                 skill_selection_valid,
                                 match self.detail {
@@ -9831,6 +10166,52 @@ impl App for NativeApp {
         {
             refresh_capabilities = true;
         }
+        if ui.is_dialog_open("reasoning") {
+            match render_reasoning_dialog(ui, &self.reasoning_state) {
+                ReasoningAction::None => {}
+                ReasoningAction::Close => {
+                    self.reasoning_dialog_open = false;
+                    ui.close_dialog("reasoning");
+                }
+                ReasoningAction::Reload => reasoning_request = true,
+                ReasoningAction::Save(effort) => {
+                    if let (
+                        Some(thread_id),
+                        ReasoningState::Loaded {
+                            busy: false,
+                            uncertain: false,
+                            ..
+                        },
+                    ) = (self.selected_thread.clone(), &self.reasoning_state)
+                    {
+                        self.reasoning_request_id = self.reasoning_request_id.wrapping_add(1);
+                        if let ReasoningState::Loaded { busy, error, .. } =
+                            &mut self.reasoning_state
+                        {
+                            *busy = true;
+                            *error = None;
+                        }
+                        if self
+                            .commands
+                            .try_send(WorkerCommand::SetReasoning {
+                                generation: self.generation,
+                                thread_id,
+                                effort,
+                                request_id: self.reasoning_request_id,
+                            })
+                            .is_err()
+                        {
+                            if let ReasoningState::Loaded { busy, error, .. } =
+                                &mut self.reasoning_state
+                            {
+                                *busy = false;
+                                *error = Some(REASONING_BUSY.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if ui.is_dialog_open("auto-compaction") {
             render_auto_compaction_dialog(ui, &mut self.composer.auto_compaction);
         }
@@ -9870,6 +10251,23 @@ impl App for NativeApp {
                     {
                         self.export_state = ExportState::Failed(EXPORT_UNSUPPORTED.to_owned());
                     }
+                }
+            }
+        }
+        if reasoning_request && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.reasoning_request_id = self.reasoning_request_id.wrapping_add(1);
+                self.reasoning_state = ReasoningState::Loading;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadReasoning {
+                        generation: self.generation,
+                        thread_id,
+                        request_id: self.reasoning_request_id,
+                    })
+                    .is_err()
+                {
+                    self.reasoning_state = ReasoningState::Failed(REASONING_READ_FAILED.to_owned());
                 }
             }
         }
