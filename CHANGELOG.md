@@ -1,3 +1,7 @@
+## 0.2.0-rc.1737 - 2027-01-02
+
+- 为 CPUI 原生工作台增加只读脱敏会话导出预览（[Issue #5642](https://github.com/can4hou6joeng4/boss-harness/issues/5642)）：复用既有 `thread/export`，不新增 RPC 方法、不写文件、不改变权限。仅当 `initialize` 声明 `capabilities.threadExport` 为真时显示“导出预览”标签；请求只携带 `threadId`、`view`（log/branch）、`format`（markdown/json/html）与 `includeToolResults`，包含工具结果明文前必须由用户显式勾选确认。回执严格匹配会话、视图、格式与工具结果选项，校验媒体类型、正文非空且不超过 768 KiB、字节数一致、`maxBytes` 范围、截断标志、回合计数与四项脱敏计数；不合法整单拒绝。导出正文不在 `Debug` 或错误中保留，错误使用固定文案，不自动重试。预览以只读可选择文本展示并显示截断、回合与脱敏统计；事件绑定连接代际、选中会话、请求编号与请求参数，切换选项、切换会话或断开时清空正文与确认状态。新增离线单测；候选号不代表已发布。
+
 ## 0.2.0-rc.1736 - 2027-01-02
 
 - 为 CPUI 原生上下文面板增加只读被放弃分支摘要查看（[Issue #5640](https://github.com/can4hou6joeng4/boss-harness/issues/5640)）：复用既有 `context/read` 的 `branchSummaries` 字段与 `thread/branchSummary/read`，不新增 RPC 方法或权限。摘要列表按 Electron 口径逐项校验（条目标识非空且不重复、被放弃回合数组与计数、非负安全整数），非法或重复条目丢弃并计数，不阻断合法条目展示。仅当 `initialize` 声明 `capabilities.sessionBranchSummaryRead` 为真时提供“查看摘要正文”按钮；弹窗只按需发送 `threadId` 与 `entryId`，回执严格匹配会话与条目，正文按 32000 码点上限并过滤控制与双向字符，不在 `Debug` 或错误中保留正文。错误映射为固定文案并区分不支持与条目不存在；事件绑定连接代际、选中会话、请求编号与条目标识，关闭、切换会话或断开时清理正文；不自动重试。新增离线单测；候选号不代表已发布。

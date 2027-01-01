@@ -17,6 +17,7 @@ mod capability;
 mod composer;
 mod composer_skills;
 mod context_panel;
+mod export_preview;
 mod instructions;
 mod instructions_write;
 mod queue;
@@ -72,6 +73,11 @@ use composer_skills::{
 use context_panel::{
     CONTEXT_BUSY, CONTEXT_READ_FAILED, ContextSnapshot, accepts_context_read,
     context_unavailable_text, parse_context_read,
+};
+use export_preview::{
+    EXPORT_UNSUPPORTED, ExportFormat, ExportPreview, ExportRequest, ExportView,
+    accepts_export_preview, export_can_submit, export_error_text, export_request_params,
+    parse_export_response,
 };
 use instructions::{
     INSTRUCTIONS_BUSY, WorkspaceInstructionsView, accepts_instructions_read,
@@ -197,6 +203,7 @@ enum WorkbenchView {
     Capabilities,
     Context,
     Usage,
+    Export,
     Skills,
     Search,
 }
@@ -477,6 +484,16 @@ enum ApprovalState {
 }
 
 #[derive(Clone, Debug)]
+enum ExportState {
+    Idle,
+    Loading,
+    Loaded {
+        preview: ExportPreview,
+        error: Option<String>,
+    },
+    Failed(String),
+}
+
 enum UsageState {
     Idle,
     Loading,
@@ -657,6 +674,12 @@ enum WorkerCommand {
     ReadContext {
         generation: u64,
         thread_id: String,
+        request_id: u64,
+    },
+    ReadExportPreview {
+        generation: u64,
+        thread_id: String,
+        request: ExportRequest,
         request_id: u64,
     },
     ReadUsage {
@@ -877,6 +900,7 @@ enum UiEvent {
         config: Result<ConfigSummary, CapabilityRpcError>,
         tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
         session_branch_summary_read: bool,
+        thread_export: bool,
     },
     BranchSummaryRead {
         generation: u64,
@@ -884,6 +908,13 @@ enum UiEvent {
         entry_id: String,
         request_id: u64,
         result: Result<BranchSummaryBody, String>,
+    },
+    ExportPreviewRead {
+        generation: u64,
+        thread_id: String,
+        request: ExportRequest,
+        request_id: u64,
+        result: Result<ExportPreview, RpcError>,
     },
     ContextRead {
         generation: u64,
@@ -971,6 +1002,7 @@ struct HarnessProcess {
     approval_requests: VecDeque<ApprovalRequest>,
     approval_timeout_seconds: f64,
     session_branch_summary_read: bool,
+    thread_export: bool,
 }
 
 #[derive(Debug)]
@@ -1392,6 +1424,7 @@ impl HarnessProcess {
             approval_requests: VecDeque::new(),
             approval_timeout_seconds: approval_desk::DEFAULT_APPROVAL_TIMEOUT_SECONDS,
             session_branch_summary_read: false,
+            thread_export: false,
         };
         let stdin = process
             .child
@@ -1553,6 +1586,7 @@ impl HarnessProcess {
         self.approval_timeout_seconds = parse_approval_timeout(&initialize);
         self.session_branch_summary_read =
             initialize["capabilities"]["sessionBranchSummaryRead"] == true;
+        self.thread_export = initialize["capabilities"]["threadExport"] == true;
         self.notify("initialized", json!({}))
             .map_err(ThreadListError::Connection)?;
         self.list_threads_page(archived, None)
@@ -1816,6 +1850,20 @@ impl HarnessProcess {
             )
             .map_err(|error| context_unavailable_text(error.code).to_owned())?;
         parse_context_read(&response, thread_id)
+    }
+
+    fn read_export_preview(
+        &mut self,
+        thread_id: &str,
+        request: ExportRequest,
+    ) -> Result<ExportPreview, RpcError> {
+        let response = self.request_with_error(
+            "thread/export",
+            export_request_params(thread_id, request),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_export_response(&response, thread_id, request)
+            .map_err(|message| RpcError::message(message.as_str()))
     }
 
     fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
@@ -4020,6 +4068,7 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         config,
                         tools,
                         session_branch_summary_read: child.session_branch_summary_read,
+                        thread_export: child.thread_export,
                     });
                     if let Some(waker) = &waker {
                         waker.wake();
@@ -4039,6 +4088,29 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     let _ = events.send(UiEvent::ContextRead {
                         generation,
                         thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadExportPreview {
+                generation: requested,
+                thread_id,
+                request,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主不可用"))
+                        .and_then(|child| child.read_export_preview(&thread_id, request));
+                    let _ = events.send(UiEvent::ExportPreviewRead {
+                        generation,
+                        thread_id,
+                        request,
                         request_id,
                         result,
                     });
@@ -6340,6 +6412,13 @@ struct NativeApp {
     usage_view: UsageView,
     usage_state: UsageState,
     usage_request_id: u64,
+    export_view: ExportView,
+    export_format: ExportFormat,
+    export_include_tools: bool,
+    export_confirmed_tools: bool,
+    export_state: ExportState,
+    export_request_id: u64,
+    thread_export: bool,
     branch_summary_state: BranchSummaryState,
     branch_summary_request_id: u64,
     branch_summary_entry: Option<String>,
@@ -6471,6 +6550,13 @@ impl NativeApp {
             usage_view: UsageView::Log,
             usage_state: UsageState::Idle,
             usage_request_id: 0,
+            export_view: ExportView::Log,
+            export_format: ExportFormat::Markdown,
+            export_include_tools: false,
+            export_confirmed_tools: false,
+            export_state: ExportState::Idle,
+            export_request_id: 0,
+            thread_export: false,
             branch_summary_state: BranchSummaryState::Idle,
             branch_summary_request_id: 0,
             branch_summary_entry: None,
@@ -6510,6 +6596,12 @@ impl NativeApp {
         }
     }
 
+    fn reset_export(&mut self) {
+        self.export_request_id = self.export_request_id.wrapping_add(1);
+        self.export_state = ExportState::Idle;
+        self.export_confirmed_tools = false;
+    }
+
     fn reset_usage(&mut self) {
         self.usage_request_id = self.usage_request_id.wrapping_add(1);
         self.usage_state = UsageState::Idle;
@@ -6534,6 +6626,7 @@ impl NativeApp {
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.reset_usage();
+        self.reset_export();
         self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -6587,6 +6680,7 @@ impl NativeApp {
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
         self.reset_usage();
+        self.reset_export();
         self.reset_branch_summary();
         self.reset_instructions();
         let request_id = self.request_id;
@@ -6877,6 +6971,8 @@ impl App for NativeApp {
                         self.composer.auto_compaction.reset();
                         self.reset_branch_summary();
                         self.session_branch_summary_read = false;
+                        self.reset_export();
+                        self.thread_export = false;
                     }
                     let failed_queue_get_target =
                         if matches!(state, ConnectionState::Failed(_) | ConnectionState::Stopped) {
@@ -8176,6 +8272,7 @@ impl App for NativeApp {
                     config,
                     tools,
                     session_branch_summary_read,
+                    thread_export,
                 } => {
                     if !accepts_event(
                         generation,
@@ -8189,10 +8286,43 @@ impl App for NativeApp {
                         std::mem::replace(&mut self.capability_state, CapabilityState::Idle);
                     self.capability_state = apply_capability_read(previous, config, tools);
                     self.session_branch_summary_read = session_branch_summary_read;
+                    self.thread_export = thread_export;
                     if let CapabilityState::Loaded { snapshot, .. } = &self.capability_state {
                         let defaults = snapshot.config.as_ref().and_then(compaction_defaults);
                         self.composer.auto_compaction.sync_defaults(defaults);
                     }
+                }
+                UiEvent::ExportPreviewRead {
+                    generation,
+                    thread_id,
+                    request,
+                    request_id,
+                    result,
+                } => {
+                    let current = ExportRequest {
+                        view: self.export_view,
+                        format: self.export_format,
+                        include_tool_results: self.export_include_tools,
+                    };
+                    if !accepts_export_preview(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.export_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        request,
+                        current,
+                    ) {
+                        continue;
+                    }
+                    self.export_state = match result {
+                        Ok(preview) => ExportState::Loaded {
+                            preview,
+                            error: None,
+                        },
+                        Err(error) => ExportState::Failed(export_error_text(&error).to_owned()),
+                    };
                 }
                 UiEvent::UsageRead {
                     generation,
@@ -8404,6 +8534,7 @@ impl App for NativeApp {
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
         let mut refresh_usage = false;
+        let mut refresh_export = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
         let mut branch_summary_open = self.branch_summary_entry.is_some();
@@ -8535,6 +8666,7 @@ impl App for NativeApp {
                             (WorkbenchView::Capabilities, "运行能力"),
                             (WorkbenchView::Context, "上下文预算"),
                             (WorkbenchView::Usage, "用量"),
+                            (WorkbenchView::Export, "导出预览"),
                             (WorkbenchView::Skills, "技能目录"),
                             (WorkbenchView::Search, "会话搜索"),
                         ];
@@ -8680,6 +8812,19 @@ impl App for NativeApp {
                                 &mut self.usage_view,
                                 &mut refresh_usage,
                             ),
+                            WorkbenchView::Export => {
+                                render_export_panel(
+                                    ui,
+                                    self.selected_thread.as_deref(),
+                                    self.thread_export,
+                                    &mut self.export_state,
+                                    &mut self.export_view,
+                                    &mut self.export_format,
+                                    &mut self.export_include_tools,
+                                    &mut self.export_confirmed_tools,
+                                    &mut refresh_export,
+                                );
+                            }
                             WorkbenchView::Skills => skills_action = self.skills.render(ui),
                             WorkbenchView::Search => {
                                 open_search_thread =
@@ -9539,6 +9684,31 @@ impl App for NativeApp {
             && matches!(self.usage_state, UsageState::Idle)
         {
             refresh_usage = true;
+        }
+        if refresh_export && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                let request = ExportRequest {
+                    view: self.export_view,
+                    format: self.export_format,
+                    include_tool_results: self.export_include_tools,
+                };
+                if export_can_submit(self.export_confirmed_tools, request, false) {
+                    self.export_request_id = self.export_request_id.wrapping_add(1);
+                    self.export_state = ExportState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadExportPreview {
+                            generation: self.generation,
+                            thread_id,
+                            request,
+                            request_id: self.export_request_id,
+                        })
+                        .is_err()
+                    {
+                        self.export_state = ExportState::Failed(EXPORT_UNSUPPORTED.to_owned());
+                    }
+                }
+            }
         }
         if refresh_usage && !selection_changed {
             if let Some(thread_id) = self.selected_thread.clone() {
@@ -11339,5 +11509,143 @@ mod tests {
             }))
             .unwrap()
         );
+    }
+}
+
+fn render_export_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    supported: bool,
+    state: &mut ExportState,
+    view: &mut ExportView,
+    format: &mut ExportFormat,
+    include_tools: &mut bool,
+    confirmed: &mut bool,
+    submit: &mut bool,
+) {
+    if !supported {
+        ui.text("当前内核不支持会话导出预览");
+        return;
+    }
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后生成导出预览");
+        return;
+    }
+    let mut options_changed = false;
+    ui.row().gap(8).children(|ui| {
+        for (value, label) in [
+            (ExportView::Log, "全部记录"),
+            (ExportView::Branch, "当前分支"),
+        ] {
+            let button = ui.button(label);
+            let button = if *view == value {
+                button.primary()
+            } else {
+                button
+            };
+            if button.clicked() && *view != value {
+                *view = value;
+                options_changed = true;
+            }
+        }
+    });
+    ui.row().gap(8).children(|ui| {
+        for (value, label) in [
+            (ExportFormat::Markdown, "Markdown"),
+            (ExportFormat::Json, "JSON"),
+            (ExportFormat::Html, "HTML"),
+        ] {
+            let button = ui.button(label);
+            let button = if *format == value {
+                button.primary()
+            } else {
+                button
+            };
+            if button.clicked() && *format != value {
+                *format = value;
+                options_changed = true;
+            }
+        }
+    });
+    if ui.toggle(include_tools, "包含工具结果明文").changed() {
+        options_changed = true;
+        if !*include_tools {
+            *confirmed = false;
+        }
+    }
+    if *include_tools {
+        ui.text("工具结果可能包含平台返回的明文信息，仅在确认需要时包含。");
+        if ui.toggle(confirmed, "我确认包含工具结果明文").changed() {
+            options_changed = true;
+        }
+    }
+    if options_changed {
+        *state = ExportState::Idle;
+    }
+    let request = ExportRequest {
+        view: *view,
+        format: *format,
+        include_tool_results: *include_tools,
+    };
+    let busy = matches!(state, ExportState::Loading);
+    let can_submit = export_can_submit(*confirmed, request, busy);
+    if ui
+        .button("生成预览")
+        .loading(busy)
+        .disabled(!can_submit)
+        .clicked()
+        && can_submit
+    {
+        *submit = true;
+    }
+    if request.include_tool_results && !*confirmed {
+        ui.text("包含工具结果明文前必须勾选确认。");
+    }
+    match state {
+        ExportState::Idle => {
+            ui.text("尚未生成导出预览");
+        }
+        ExportState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在生成导出预览…");
+            });
+        }
+        ExportState::Failed(message) => {
+            ui.alert(message).danger().title("生成导出预览失败");
+        }
+        ExportState::Loaded { preview, error } => {
+            if let Some(message) = error {
+                ui.alert(message).danger().title("刷新导出预览失败");
+            }
+            ui.row().gap(8).children(|ui| {
+                ui.badge(preview.format.wire());
+                ui.badge(preview.view.wire());
+                if preview.tool_results_included {
+                    ui.badge("含工具结果").warning();
+                } else {
+                    ui.badge("不含工具结果");
+                }
+                if preview.truncated {
+                    ui.badge("已截断").warning();
+                }
+            });
+            ui.text(format!(
+                "回合 {}/{} · {} 字节 / 上限 {} 字节",
+                preview.exported_turn_count, preview.turn_count, preview.bytes, preview.max_bytes
+            ));
+            ui.text(format!(
+                "脱敏：密钥 {} · 环境 {} · 路径 {} · 个人信息 {}",
+                preview.redactions.secrets,
+                preview.redactions.environment,
+                preview.redactions.paths,
+                preview.redactions.personal_info
+            ));
+            ui.text(format!("建议文件名：{}", preview.suggested_file_name));
+            ui.text("预览为只读，不会写入文件。");
+            ui.scroll().w_fill().max_h(360).children(|ui| {
+                ui.text(&preview.content).selectable();
+            });
+        }
     }
 }
