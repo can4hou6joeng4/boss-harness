@@ -40,6 +40,7 @@ mod approval;
 mod approval_desk;
 mod approval_notify;
 mod auto_compaction;
+mod branch_summary;
 
 use approval::{ApprovalList, approval_list_params, deadline_label, parse_approval_list};
 use approval_desk::{
@@ -52,6 +53,10 @@ use approval_notify::{
     parse_approval_requested,
 };
 use auto_compaction::{AutoCompactionState, CompactionOverride};
+use branch_summary::{
+    BRANCH_SUMMARY_FAILED, BranchSummaryBody, accepts_branch_summary_read,
+    branch_summary_error_text, branch_summary_read_params, parse_branch_summary_read,
+};
 use capability::{
     CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
 };
@@ -665,6 +670,12 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    ReadBranchSummary {
+        generation: u64,
+        thread_id: String,
+        entry_id: String,
+        request_id: u64,
+    },
     WriteInstructions {
         generation: u64,
         thread_id: String,
@@ -865,6 +876,14 @@ enum UiEvent {
         request_id: u64,
         config: Result<ConfigSummary, CapabilityRpcError>,
         tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
+        session_branch_summary_read: bool,
+    },
+    BranchSummaryRead {
+        generation: u64,
+        thread_id: String,
+        entry_id: String,
+        request_id: u64,
+        result: Result<BranchSummaryBody, String>,
     },
     ContextRead {
         generation: u64,
@@ -951,6 +970,7 @@ struct HarnessProcess {
     approval_notice_events: VecDeque<ApprovalNotifyEvent>,
     approval_requests: VecDeque<ApprovalRequest>,
     approval_timeout_seconds: f64,
+    session_branch_summary_read: bool,
 }
 
 #[derive(Debug)]
@@ -1371,6 +1391,7 @@ impl HarnessProcess {
             approval_notice_events: VecDeque::new(),
             approval_requests: VecDeque::new(),
             approval_timeout_seconds: approval_desk::DEFAULT_APPROVAL_TIMEOUT_SECONDS,
+            session_branch_summary_read: false,
         };
         let stdin = process
             .child
@@ -1530,6 +1551,8 @@ impl HarnessProcess {
             ));
         }
         self.approval_timeout_seconds = parse_approval_timeout(&initialize);
+        self.session_branch_summary_read =
+            initialize["capabilities"]["sessionBranchSummaryRead"] == true;
         self.notify("initialized", json!({}))
             .map_err(ThreadListError::Connection)?;
         self.list_threads_page(archived, None)
@@ -1820,6 +1843,21 @@ impl HarnessProcess {
             .request_with_error("context/instructions/read", json!({}), REQUEST_TIMEOUT)
             .map_err(|error| instructions_error_text(error.code).to_owned())?;
         parse_instructions_read(&response)
+    }
+
+    fn read_branch_summary(
+        &mut self,
+        thread_id: &str,
+        entry_id: &str,
+    ) -> Result<BranchSummaryBody, String> {
+        let response = self
+            .request_with_error(
+                "thread/branchSummary/read",
+                branch_summary_read_params(thread_id, entry_id),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| branch_summary_error_text(&error).to_owned())?;
+        parse_branch_summary_read(&response, thread_id, entry_id)
     }
 
     fn write_instructions(
@@ -3981,6 +4019,7 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         request_id,
                         config,
                         tools,
+                        session_branch_summary_read: child.session_branch_summary_read,
                     });
                     if let Some(waker) = &waker {
                         waker.wake();
@@ -4023,6 +4062,29 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         generation,
                         thread_id,
                         view,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadBranchSummary {
+                generation: requested,
+                thread_id,
+                entry_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| BRANCH_SUMMARY_FAILED.to_owned())
+                        .and_then(|child| child.read_branch_summary(&thread_id, &entry_id));
+                    let _ = events.send(UiEvent::BranchSummaryRead {
+                        generation,
+                        thread_id,
+                        entry_id,
                         request_id,
                         result,
                     });
@@ -5204,6 +5266,8 @@ fn render_context_panel(
     refresh: &mut bool,
     instructions_open: &mut bool,
     refresh_instructions: &mut bool,
+    session_branch_summary_read: bool,
+    branch_summary_request: &mut Option<String>,
 ) {
     if selected_thread.is_none() {
         ui.text("选择一个会话后查看上下文预算");
@@ -5253,7 +5317,14 @@ fn render_context_panel(
                 ui.alert(message).danger().title("更新失败，显示上次读取");
             }
             ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
-                render_context_snapshot(ui, snapshot, instructions_open, refresh_instructions);
+                render_context_snapshot(
+                    ui,
+                    snapshot,
+                    instructions_open,
+                    refresh_instructions,
+                    session_branch_summary_read,
+                    branch_summary_request,
+                );
             });
         }
     }
@@ -5264,6 +5335,8 @@ fn render_context_snapshot(
     snapshot: &ContextSnapshot,
     instructions_open: &mut bool,
     refresh_instructions: &mut bool,
+    session_branch_summary_read: bool,
+    branch_summary_request: &mut Option<String>,
 ) {
     let source_label = match snapshot.request_source {
         "active" => "当前回合",
@@ -5342,6 +5415,33 @@ fn render_context_snapshot(
     if let Some((visible, total)) = snapshot.branch_summary_issues {
         ui.text(format!("分支摘要异常：{total} 条（列出 {visible} 条）"));
     }
+    if let Some(summaries) = &snapshot.branch_summaries {
+        if !summaries.summaries.is_empty() || summaries.dropped > 0 {
+            ui.text(format!("被放弃分支摘要：{} 条", summaries.summaries.len()));
+        }
+        if summaries.dropped > 0 {
+            ui.text(format!(
+                "已忽略 {} 条格式无法识别的分支摘要",
+                summaries.dropped
+            ));
+        }
+        for summary in &summaries.summaries {
+            ui.row().gap(8).items_center().children(|ui| {
+                ui.text(format!(
+                    "摘要 {} · {} 个被放弃回合 · {} 字符",
+                    summary.entry_id, summary.abandoned_turns, summary.characters
+                ));
+                if session_branch_summary_read
+                    && ui
+                        .button("查看摘要正文")
+                        .aria_label("查看被放弃分支摘要正文")
+                        .clicked()
+                {
+                    *branch_summary_request = Some(summary.entry_id.clone());
+                }
+            });
+        }
+    }
     if let Some(prompt) = &snapshot.system_prompt {
         match prompt.section_count {
             Some(count) => {
@@ -5377,6 +5477,92 @@ fn render_context_snapshot(
                 *refresh_instructions = true;
             }
         });
+    }
+}
+
+enum BranchSummaryState {
+    Idle,
+    Loading,
+    Loaded {
+        body: Option<BranchSummaryBody>,
+        loading: bool,
+        error: Option<String>,
+    },
+    Failed(String),
+}
+
+fn render_branch_summary_dialog(
+    ui: &mut Ui<'_>,
+    state: &BranchSummaryState,
+    open: &mut bool,
+    reload: &mut bool,
+) {
+    if !*open {
+        return;
+    }
+    let mut closed = false;
+    ui.dialog("branch-summary")
+        .title("被放弃分支摘要")
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .children(|ui| {
+                    ui.text("模型生成的被放弃分支摘要");
+                    let close_button = ui
+                        .button("关闭")
+                        .aria_label("关闭被放弃分支摘要")
+                        .response();
+                    ui.focus_on_open(&close_button);
+                    if close_button.clicked() {
+                        ui.close_dialog("branch-summary");
+                        closed = true;
+                    }
+                });
+            let loading = matches!(state, BranchSummaryState::Loading)
+                || matches!(state, BranchSummaryState::Loaded { loading: true, .. });
+            if ui
+                .button("重新读取")
+                .aria_label("重新读取被放弃分支摘要")
+                .loading(loading)
+                .clicked()
+                && !loading
+            {
+                *reload = true;
+            }
+            match state {
+                BranchSummaryState::Idle => {
+                    ui.text("尚未读取摘要正文");
+                }
+                BranchSummaryState::Loading => {
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text("正在读取摘要正文…");
+                    });
+                }
+                BranchSummaryState::Failed(message) => {
+                    ui.alert(message.as_str()).danger().title("读取失败");
+                }
+                BranchSummaryState::Loaded { body, error, .. } => {
+                    if let Some(message) = error {
+                        ui.alert(message.as_str())
+                            .danger()
+                            .title("更新失败，显示上次读取");
+                    }
+                    if let Some(body) = body {
+                        ui.text(format!("分支条目：{}", body.entry_id));
+                        ui.text("摘要属于模型判断，平台事实以原始工具结果为准，不扩大操作授权。");
+                        ui.scroll().w_fill().max_h(360).children(|ui| {
+                            ui.text(body.summary.as_str()).selectable();
+                        });
+                    }
+                }
+            }
+        });
+    if (ui.dialog_dismissed("branch-summary") && !*reload) || closed {
+        *open = false;
     }
 }
 
@@ -6154,6 +6340,10 @@ struct NativeApp {
     usage_view: UsageView,
     usage_state: UsageState,
     usage_request_id: u64,
+    branch_summary_state: BranchSummaryState,
+    branch_summary_request_id: u64,
+    branch_summary_entry: Option<String>,
+    session_branch_summary_read: bool,
     instructions_state: InstructionsState,
     instructions_request_id: u64,
     instructions_open: bool,
@@ -6281,6 +6471,10 @@ impl NativeApp {
             usage_view: UsageView::Log,
             usage_state: UsageState::Idle,
             usage_request_id: 0,
+            branch_summary_state: BranchSummaryState::Idle,
+            branch_summary_request_id: 0,
+            branch_summary_entry: None,
+            session_branch_summary_read: false,
             instructions_state: InstructionsState::Idle,
             instructions_request_id: 0,
             instructions_open: false,
@@ -6340,6 +6534,7 @@ impl NativeApp {
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.reset_usage();
+        self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.selected_thread = None;
@@ -6392,6 +6587,7 @@ impl NativeApp {
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
         self.reset_usage();
+        self.reset_branch_summary();
         self.reset_instructions();
         let request_id = self.request_id;
         let queue_request_id = self.queue_request_id;
@@ -6483,6 +6679,12 @@ impl NativeApp {
         self.queue_retry_uncertain = false;
         self.queue_retry_message = None;
         self.queue_retry_client_id = None;
+    }
+
+    fn reset_branch_summary(&mut self) {
+        self.branch_summary_request_id = self.branch_summary_request_id.wrapping_add(1);
+        self.branch_summary_state = BranchSummaryState::Idle;
+        self.branch_summary_entry = None;
     }
 
     fn reset_instructions(&mut self) {
@@ -6673,6 +6875,8 @@ impl App for NativeApp {
                         self.composer.pending_skill_ids = None;
                         self.composer.pending_auto_compaction = None;
                         self.composer.auto_compaction.reset();
+                        self.reset_branch_summary();
+                        self.session_branch_summary_read = false;
                     }
                     let failed_queue_get_target =
                         if matches!(state, ConnectionState::Failed(_) | ConnectionState::Stopped) {
@@ -7778,6 +7982,43 @@ impl App for NativeApp {
                     }
                     self.approval_refresh = true;
                 }
+                UiEvent::BranchSummaryRead {
+                    generation,
+                    thread_id,
+                    entry_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_branch_summary_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.branch_summary_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &entry_id,
+                        self.branch_summary_entry.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    let previous =
+                        std::mem::replace(&mut self.branch_summary_state, BranchSummaryState::Idle);
+                    self.branch_summary_state = match result {
+                        Ok(body) => BranchSummaryState::Loaded {
+                            body: Some(body),
+                            loading: false,
+                            error: None,
+                        },
+                        Err(message) => match previous {
+                            BranchSummaryState::Loaded { body, .. } => BranchSummaryState::Loaded {
+                                body,
+                                loading: false,
+                                error: Some(message),
+                            },
+                            _ => BranchSummaryState::Failed(message),
+                        },
+                    };
+                }
                 UiEvent::InstructionsRead {
                     generation,
                     thread_id,
@@ -7934,6 +8175,7 @@ impl App for NativeApp {
                     request_id,
                     config,
                     tools,
+                    session_branch_summary_read,
                 } => {
                     if !accepts_event(
                         generation,
@@ -7946,6 +8188,7 @@ impl App for NativeApp {
                     let previous =
                         std::mem::replace(&mut self.capability_state, CapabilityState::Idle);
                     self.capability_state = apply_capability_read(previous, config, tools);
+                    self.session_branch_summary_read = session_branch_summary_read;
                     if let CapabilityState::Loaded { snapshot, .. } = &self.capability_state {
                         let defaults = snapshot.config.as_ref().and_then(compaction_defaults);
                         self.composer.auto_compaction.sync_defaults(defaults);
@@ -8163,6 +8406,9 @@ impl App for NativeApp {
         let mut refresh_usage = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
+        let mut branch_summary_open = self.branch_summary_entry.is_some();
+        let mut branch_summary_reload = false;
+        let mut branch_summary_request: Option<String> = None;
         let mut instructions_edit_open = self.instructions_edit_open;
         let mut instructions_edit_requested = false;
         let mut instructions_reload = false;
@@ -8188,6 +8434,9 @@ impl App for NativeApp {
         }
         if self.queue_retry_target.is_none() && ui.is_dialog_open("queue-retry") {
             ui.close_dialog("queue-retry");
+        }
+        if !branch_summary_open && ui.is_dialog_open("branch-summary") {
+            ui.close_dialog("branch-summary");
         }
         if !instructions_open && ui.is_dialog_open("instructions-read") {
             ui.close_dialog("instructions-read");
@@ -8420,6 +8669,8 @@ impl App for NativeApp {
                                 &mut refresh_context,
                                 &mut instructions_open,
                                 &mut refresh_instructions,
+                                self.session_branch_summary_read,
+                                &mut branch_summary_request,
                             ),
                             WorkbenchView::Usage => render_usage_panel(
                                 ui,
@@ -8959,6 +9210,15 @@ impl App for NativeApp {
             &mut refresh_instructions,
             &mut instructions_edit_requested,
         );
+        render_branch_summary_dialog(
+            ui,
+            &self.branch_summary_state,
+            &mut branch_summary_open,
+            &mut branch_summary_reload,
+        );
+        if !branch_summary_open {
+            self.reset_branch_summary();
+        }
         self.instructions_open = instructions_open;
         if !self.instructions_open && !matches!(self.instructions_state, InstructionsState::Idle) {
             self.reset_instructions();
@@ -9445,6 +9705,51 @@ impl App for NativeApp {
             self.instructions_refresh_pending = false;
             refresh_instructions = true;
             refresh_context = true;
+        }
+        if let Some(entry_id) = branch_summary_request.or_else(|| {
+            if branch_summary_reload {
+                self.branch_summary_entry.clone()
+            } else {
+                None
+            }
+        }) {
+            if self.selected_thread.is_some() && self.session_branch_summary_read {
+                self.branch_summary_entry = Some(entry_id.clone());
+                self.branch_summary_request_id = self.branch_summary_request_id.wrapping_add(1);
+                let request_id = self.branch_summary_request_id;
+                let previous =
+                    std::mem::replace(&mut self.branch_summary_state, BranchSummaryState::Loading);
+                self.branch_summary_state = match previous {
+                    BranchSummaryState::Loaded { body, .. } => BranchSummaryState::Loaded {
+                        body,
+                        loading: true,
+                        error: None,
+                    },
+                    _ => BranchSummaryState::Loading,
+                };
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadBranchSummary {
+                        generation: self.generation,
+                        thread_id: self.selected_thread.clone().unwrap_or_default(),
+                        entry_id,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.branch_summary_state = match std::mem::replace(
+                        &mut self.branch_summary_state,
+                        BranchSummaryState::Idle,
+                    ) {
+                        BranchSummaryState::Loaded { body, .. } => BranchSummaryState::Loaded {
+                            body,
+                            loading: false,
+                            error: Some(BRANCH_SUMMARY_FAILED.to_owned()),
+                        },
+                        _ => BranchSummaryState::Failed(BRANCH_SUMMARY_FAILED.to_owned()),
+                    };
+                }
+            }
         }
         if refresh_instructions && self.selected_thread.is_some() {
             if let Some(thread_id) = self.selected_thread.clone() {

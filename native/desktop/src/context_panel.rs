@@ -1,5 +1,7 @@
 use serde_json::{Map, Value};
 
+use crate::branch_summary::{BranchSummaries, branch_summaries};
+
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_ID_CHARS: usize = 200;
 const MAX_TEXT_CHARS: usize = 4096;
@@ -48,6 +50,7 @@ pub(super) struct ContextSnapshot {
     pub(super) has_usage: bool,
     pub(super) checkpoint_issue: Option<String>,
     pub(super) branch_summary_issues: Option<(usize, usize)>,
+    pub(super) branch_summaries: Option<BranchSummaries>,
     pub(super) system_prompt: Option<SystemPromptSummary>,
     pub(super) workspace_instructions: Option<WorkspaceInstructionsSummary>,
 }
@@ -293,6 +296,7 @@ pub(super) fn parse_context_read(
     let summary_available = object.get("summaryAvailable").and_then(Value::as_bool);
     let checkpoint_issue = optional_string(object.get("checkpointIssue"));
     let branch_summary_issues = branch_summary_issues(object);
+    let branch_summaries = branch_summaries(object.get("branchSummaries"));
     let system_prompt = system_prompt(object.get("systemPromptInfo"));
     let workspace_instructions = workspace_instructions(object.get("workspaceInstructions"));
     Ok(ContextSnapshot {
@@ -316,6 +320,7 @@ pub(super) fn parse_context_read(
         has_usage,
         checkpoint_issue,
         branch_summary_issues,
+        branch_summaries,
         system_prompt,
         workspace_instructions,
     })
