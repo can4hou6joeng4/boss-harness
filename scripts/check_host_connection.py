@@ -35,7 +35,7 @@ LOCKFILE = "package-lock.json"
 PROTOCOL = "packages/protocol/src/index.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED_BEHAVIORS = 139
+EXPECTED_BEHAVIORS = 141
 
 STATE_FRAGMENTS = (
     'export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";',
@@ -92,8 +92,9 @@ VERSION_FRAGMENTS = (
 REQUEST_FRAGMENTS = (
     "const generation = this.#generation;",
     "const started = this.#client;",
+    "const established = this.#wasReady || started !== null || this.#state === \"ready\";",
     "await this.ensureReady();",
-    "if (!client || this.#state !== \"ready\" || client !== started || this.#generation !== generation) {",
+    "if (!client || this.#state !== \"ready\" ||\n        (established && (client !== started || this.#generation !== generation))) {",
     "throw new Error(\"harness connection changed before request\");",
     "}",
     'if (method === "approval/respond" && object(params) && typeof params.approvalId === "string") {',
@@ -933,6 +934,40 @@ HarnessClient.prototype.respond = originalRespond;
     if (args[0] === raceKernelPath) raceStarts.push(this);
     return realRaceStart.call(this);
   };
+  // 冷启动：首次 request 在 host 尚未建立 client/generation 时应复用首次握手。
+  const coldHost = new HarnessHostConnection({
+    hostId: "cold-probe",
+    client: {
+      command: process.execPath, args: [raceKernelPath],
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "cold-probe", version: "1.0" },
+    supportsReconnect: false,
+  });
+  const coldResult = await coldHost.request<string>("probe/cold");
+  expect("冷启动首个 request 复用首次握手", coldResult === "probe/cold" && coldHost.status().state === "ready");
+  coldHost.dispose();
+  await Promise.race([coldHost.waitForClose(), sleep(3_000)]);
+
+  // 首次握手中的并发 request 共享同一 flight，均应在 ready client 上发送。
+  const connectingHost = new HarnessHostConnection({
+    hostId: "connecting-probe",
+    client: {
+      command: process.execPath, args: [raceKernelPath],
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "connecting-probe", version: "1.0" },
+    supportsReconnect: false,
+  });
+  const connectingResults = await Promise.all([
+    connectingHost.request<string>("probe/connecting"),
+    connectingHost.request<string>("probe/connecting"),
+  ]);
+  expect("握手期间并发 request 共享首次连接", connectingResults.every((value) => value === "probe/connecting"));
+  connectingHost.dispose();
+  await Promise.race([connectingHost.waitForClose(), sleep(3_000)]);
+
+  raceStarts.length = 0;
   const host = new HarnessHostConnection({
     hostId: "race-probe",
     client: {
@@ -1189,8 +1224,8 @@ input.on("line", (line) => {
   }
   if (frame.method === "initialized") { initialized = true; return; }
   if (!initialized) return;
-  if (frame.method === "probe/ping" && "id" in frame) {
-    send({ jsonrpc: "2.0", id: frame.id, result: "pong" });
+  if ((frame.method === "probe/ping" || frame.method === "probe/cold" || frame.method === "probe/connecting") && "id" in frame) {
+    send({ jsonrpc: "2.0", id: frame.id, result: frame.method === "probe/ping" ? "pong" : frame.method });
   }
 });
 """
