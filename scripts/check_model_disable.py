@@ -163,12 +163,13 @@ def check_model_disable() -> tuple[int, int]:
     guards += _expect((
         "provider = policy.provider or base_provider",
         'if self.provider_factory is None or self.model_calls_disabled or provider == "none":\n            return False',
-        'if provider == "anthropic" and provider != base_provider:\n            return has_anthropic_credential(os.environ)',
+        "return provider in self._model_configs",
     ), summary_available, "_summary_available")
-    guards += _ordered(summary_available, "return False", "return has_anthropic_credential(os.environ)",
+    guards += _ordered(summary_available, "return False", "return provider in self._model_configs",
                        "_summary_available")
     if any(call in summary_available for call in ("resolve_config(", "self._compaction_model_config(",
-                                                  "self._provider_for(", "self._compaction_provider(")):
+                                                  "self._provider_for(", "self._compaction_provider(",
+                                                  "has_anthropic_credential(")):
         raise ValueError("_summary_available 不得读取模型配置文件或构造供应商")
     guards += 1
     context_read = _method(app_tree, application, "ApplicationService", "on_context_read")

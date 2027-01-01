@@ -1,3 +1,7 @@
+## 0.2.0-rc.1724 - 2027-01-01
+
+- 修复自动压缩摘要线路可用性误报（[Issue #5616](https://github.com/can4hou6joeng4/boss-harness/issues/5616)）：`context/read` 的 `summaryAvailable` 复用启动时已解析的模型目录，显式选择 OpenAI 且缺少端点或凭据时返回 `false`，有效配置仍返回 `true`；不构造 provider、不重复读取 Codex 配置，也不改变实际摘要失败错误码。补充离线契约回归；候选号不代表已发布。
+
 ## 0.2.0-rc.1723 - 2027-01-01
 
 - 重建 CPUI 原生宿主 M5 队列路径（[Issue #5614](https://github.com/can4hou6joeng4/boss-harness/issues/5614)）：从当前 main 独立接入 Rust native/desktop 预览，覆盖 `queue/add`、`queue/remove`、`queue/get`，绑定连接代际、线程与请求令牌，固定断连和未确认回执语义；保持 Electron 为默认入口、`--provider none` 演示边界和现有招聘 CLI 权限，补充 Rust locked test CI。`queue/add` 回执严格匹配本次请求正文，不把响应正文写入投影或日志；候选号不代表已发布。

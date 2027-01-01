@@ -952,11 +952,9 @@ class ApplicationService:
         provider = policy.provider or base_provider
         if self.provider_factory is None or self.model_calls_disabled or provider == "none":
             return False
-        # 复用会话线路时沿用已解析的配置；只有另选 Anthropic 才需要本机环境凭据。
-        # 这里不构造供应商，也不为预算读取额外打开模型配置文件。
-        if provider == "anthropic" and provider != base_provider:
-            return has_anthropic_credential(os.environ)
-        return True
+        # `_discover_model_configs` 已经按与摘要解析一致的规则筛出可解析线路。
+        # 复用这份快照，避免预算读取再次读取 Codex 配置或构造 provider。
+        return provider in self._model_configs
 
     def reload_model_catalog(self) -> ModelCatalog:
         """按当前环境变量重建不可变模型容量目录，供目录刷新类入口调用。"""
