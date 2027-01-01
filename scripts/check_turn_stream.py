@@ -128,6 +128,9 @@ STREAM_FRAGMENTS = (
     "def confirm_retry_end(event: Any, event_id: str | None) -> None:",
     "if retry_aborted_before_attempt(event):",
     'def end_retry(attempt: int, reason: str, final_error: str = "") -> str | None:',
+    "stream = None",
+    "stream = self.provider.stream(request)",
+    "while stream is not None:",
     "return notify_event(N_MODEL_RETRY_ENDED, payload)",
     "if retry_pending is None:\n                return",
     'payload = {"threadId": thread_id, "turnId": self.turn_id, "attempt": attempt,',
@@ -416,6 +419,17 @@ class _ScriptedProvider:
         return events()
 
 
+class _SynchronousFailureProvider:
+    id = "probe"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def stream(self, request: ModelRequest):
+        self.calls += 1
+        raise RuntimeError("同步连接失败")
+
+
 def _done(text: str, *, usage: Usage | None = None, stop_reason: str = "stop") -> StreamEvent:
     return StreamEvent(
         type="done", reason=stop_reason,
@@ -423,13 +437,13 @@ def _done(text: str, *, usage: Usage | None = None, stop_reason: str = "stop") -
 
 
 def _stream_case(events_factory, *, cancel: threading.Event | None = None,
-                 provider_name: str = "openai") -> dict:
+                 provider_name: str = "openai", provider=None) -> dict:
     with TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         thread_id = store.create("probe")["id"]
         store.record_turn(thread_id, "turn-probe", "running")
         cancel = cancel or threading.Event()
-        provider = _ScriptedProvider(events_factory)
+        provider = provider or _ScriptedProvider(events_factory)
         notifier = _RecordingNotifier()
         runner = agent.TurnRunner(
             sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=cancel),
@@ -463,6 +477,20 @@ def _stream_case(events_factory, *, cancel: threading.Event | None = None,
 
 def _attempt_behavior() -> int:
     checked = 0
+
+    # provider.stream 在返回迭代器前同步失败：仍需记录已发起的一次 attempt/error，
+    # 但没有 provider 终态时不伪造 model_usage。
+    sync_failure = _SynchronousFailureProvider()
+    out = _stream_case(lambda: (), provider=sync_failure)
+    checked += _expect_value(
+        (sync_failure.calls, out["result"], len(out["attempts"]),
+         out["attempts"][0]["result"], out["attempts"][0]["stopReason"],
+         out["attempts"][0]["errorMessage"], len(out["model_errors"]),
+         out["model_errors"][0]["message"], len(out["model_usage"]),
+         out["usage"]["totals"]["requests"]),
+        (1, (None, "同步连接失败", False, None), 1, "error", None,
+         "同步连接失败", 1, "同步连接失败", 0, 0),
+        "同步 provider.stream 异常收尾")
 
     # 普通成功：单条 attempt 关联助手条目与 usage，不入模型历史、不计请求次数。
     out = _stream_case(lambda: [
