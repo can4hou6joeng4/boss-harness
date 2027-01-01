@@ -19,6 +19,7 @@ mod queue;
 mod queue_add;
 mod queue_get;
 mod queue_remove;
+mod queue_retry;
 mod queue_steer;
 mod queue_update;
 mod skills;
@@ -68,6 +69,14 @@ use queue_remove::{
     parse_queue_remove_response, queue_focus_after_removal, queue_item_removable,
     queue_remove_error_text, queue_remove_params, queue_remove_should_refresh,
     queue_remove_target_for, removable_queue_order,
+};
+use queue_retry::{
+    QUEUE_RETRY_ADD_DUPLICATE_ID, QUEUE_RETRY_PARTIAL_REJECTED, QUEUE_RETRY_PARTIAL_UNCONFIRMED,
+    QUEUE_RETRY_SOURCE_INELIGIBLE, QueueRetryOutcome, QueueRetryResult, QueueRetrySource,
+    QueueRetryTarget, accepts_queue_retry, parse_queue_retry_add_response,
+    parse_queue_retry_source_response, queue_retry_add_error_text, queue_retry_add_params,
+    queue_retry_add_should_refresh, queue_retry_source_eligible, queue_retry_source_error_text,
+    queue_retry_target_for,
 };
 use queue_steer::{
     QUEUE_STEER_SOURCE_INELIGIBLE, QueueSteerReceipt, QueueSteerSource, QueueSteerTarget,
@@ -552,6 +561,20 @@ enum WorkerCommand {
         input: String,
         request_id: u64,
     },
+    GetQueueForRetry {
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+    },
+    RetryQueue {
+        thread_id: String,
+        queue_id: String,
+        input: String,
+        client_user_message_id: String,
+        skill_ids: Vec<String>,
+        auto_compaction: Option<Value>,
+        request_id: u64,
+    },
     ReadApprovals {
         thread_id: String,
         request_id: u64,
@@ -702,6 +725,20 @@ enum UiEvent {
         expected_turn_id: String,
         request_id: u64,
         result: Result<QueueSteerReceipt, RpcError>,
+    },
+    QueueRetryBodyLoaded {
+        generation: u64,
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+        result: Result<QueueRetrySource, RpcError>,
+    },
+    QueueRetried {
+        generation: u64,
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+        result: Result<QueueRetryResult, RpcError>,
     },
     Approvals {
         generation: u64,
@@ -1462,6 +1499,28 @@ impl HarnessProcess {
         parse_queue_add_response(&response, input, client_user_message_id)
     }
 
+    fn add_queue_for_retry(
+        &mut self,
+        thread_id: &str,
+        input: &str,
+        client_user_message_id: &str,
+        skill_ids: &[String],
+        auto_compaction: Option<&Value>,
+    ) -> Result<queue_retry::QueueRetryAddition, RpcError> {
+        let response = self.request_with_error(
+            "queue/add",
+            queue_retry_add_params(
+                thread_id,
+                input,
+                client_user_message_id,
+                skill_ids,
+                auto_compaction,
+            ),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_retry_add_response(&response, input, client_user_message_id)
+    }
+
     fn update_queue(
         &mut self,
         thread_id: &str,
@@ -1502,6 +1561,19 @@ impl HarnessProcess {
             REQUEST_TIMEOUT,
         )?;
         parse_queue_steer_response(&response, queue_id, expected_turn_id, input)
+    }
+
+    fn get_queue_for_retry(
+        &mut self,
+        thread_id: &str,
+        queue_id: &str,
+    ) -> Result<QueueRetrySource, RpcError> {
+        let response = self.request_with_error(
+            "queue/get",
+            queue_get_params(thread_id, queue_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_retry_source_response(&response, queue_id)
     }
 
     fn read_approvals(&mut self, thread_id: &str) -> Result<ApprovalList, String> {
@@ -3410,6 +3482,97 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::GetQueueForRetry {
+                thread_id,
+                queue_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.get_queue_for_retry(&thread_id, &queue_id);
+                    let _ = events.send(UiEvent::QueueRetryBodyLoaded {
+                        generation,
+                        thread_id,
+                        queue_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::RetryQueue {
+                thread_id,
+                queue_id,
+                input,
+                client_user_message_id,
+                skill_ids,
+                auto_compaction,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let add_result = child.add_queue_for_retry(
+                        &thread_id,
+                        &input,
+                        &client_user_message_id,
+                        &skill_ids,
+                        auto_compaction.as_ref(),
+                    );
+                    let mut refresh = queue_retry_add_should_refresh(&add_result);
+                    let result = match add_result {
+                        Ok(addition) if addition.id == queue_id => Ok(QueueRetryResult {
+                            addition_id: addition.id,
+                            deduplicated: addition.deduplicated,
+                            outcome: QueueRetryOutcome::DuplicateId,
+                        }),
+                        Ok(addition) => {
+                            let remove_result = child.remove_queue(&thread_id, &queue_id);
+                            let outcome = match &remove_result {
+                                Ok(_) => QueueRetryOutcome::Retried,
+                                Err(error) if error.code == Some(-32602) => {
+                                    refresh = true;
+                                    QueueRetryOutcome::PartialRejected
+                                }
+                                Err(_) => QueueRetryOutcome::PartialUnconfirmed,
+                            };
+                            Ok(QueueRetryResult {
+                                addition_id: addition.id,
+                                deduplicated: addition.deduplicated,
+                                outcome,
+                            })
+                        }
+                        Err(error) => Err(error),
+                    };
+                    if refresh && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
+                    {
+                        child.queue_refresh_pending = true;
+                    }
+                    let _ = events.send(UiEvent::QueueRetried {
+                        generation,
+                        thread_id,
+                        queue_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadApprovals {
                 thread_id,
                 request_id,
@@ -3604,6 +3767,17 @@ fn live_queue_status(queue_state: &QueueState, queue_id: &str) -> Option<QueueSt
     }
 }
 
+fn live_queue_paused_followup(queue_state: &QueueState, queue_id: &str) -> bool {
+    match queue_state {
+        QueueState::Loaded { snapshot, .. } => snapshot.items.iter().any(|item| {
+            item.id == queue_id
+                && item.kind == queue::QueueKind::FollowUp
+                && item.status == QueueStatus::Paused
+        }),
+        _ => false,
+    }
+}
+
 fn render_queue_panel(
     ui: &mut Ui<'_>,
     queue_state: &QueueState,
@@ -3622,6 +3796,8 @@ fn render_queue_panel(
     start_steer: &mut Option<QueueSteerTarget>,
     steer_busy: bool,
     steer_available: bool,
+    start_retry: &mut Option<QueueRetryTarget>,
+    retry_busy: bool,
 ) {
     if let Some(message) = panel_message {
         ui.alert(message).danger().title("撤回队列消息");
@@ -3723,6 +3899,18 @@ fn render_queue_panel(
                                     .response();
                                 if steer_response.clicked() && !steer_busy && steer_available {
                                     *start_steer = queue_steer_target_for(snapshot, &item.id);
+                                }
+                            }
+                            if item.kind == queue::QueueKind::FollowUp
+                                && item.status == QueueStatus::Paused
+                            {
+                                let response = ui
+                                    .button("重试")
+                                    .aria_label(format!("重试暂停消息 {}", item.id))
+                                    .disabled(retry_busy)
+                                    .response();
+                                if response.clicked() && !retry_busy {
+                                    *start_retry = queue_retry_target_for(snapshot, &item.id);
                                 }
                             }
                             if queue_item_removable(item.status) {
@@ -4030,6 +4218,86 @@ fn render_queue_steer_dialog(
         });
     if shown.is_none() && ui.dialog_dismissed("queue-steer") && !busy && !loading {
         Some(QueueSteerAction::Cancel)
+    } else {
+        action
+    }
+}
+
+enum QueueRetryAction {
+    Cancel,
+    Reload,
+    Retry,
+}
+
+fn render_queue_retry_dialog(
+    ui: &mut Ui<'_>,
+    target: &QueueRetryTarget,
+    source: Option<&QueueRetrySource>,
+    live_paused_followup: bool,
+    has_client_id: bool,
+    busy: bool,
+    loading: bool,
+    uncertain: bool,
+    message: Option<&str>,
+) -> Option<QueueRetryAction> {
+    let mut action = None;
+    let source_eligible = source.is_some_and(queue_retry_source_eligible);
+    let can_retry = live_paused_followup && source_eligible && has_client_id;
+    let needs_reload = source.is_none() || uncertain || !source_eligible;
+    let shown = ui
+        .dialog("queue-retry")
+        .title("重试暂停消息")
+        .children(|ui| {
+            ui.text(format!("队列消息 {}", target.id));
+            if loading {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在核对完整正文与暂停原因…");
+                });
+            } else if uncertain {
+                ui.text("重试结果尚未确认，请刷新队列并核对状态。");
+            } else if source_eligible {
+                ui.text("将按原正文、技能与自动压缩设置重新入队，再撤回原暂停项。");
+            }
+            if !live_paused_followup {
+                ui.alert("这条消息已不在暂停状态，不能重试。").danger();
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                let cancel_button = ui.button("取消").disabled(busy || loading).response();
+                ui.focus_on_open(&cancel_button);
+                if cancel_button.clicked() && !busy && !loading {
+                    ui.close_dialog("queue-retry");
+                    action = Some(QueueRetryAction::Cancel);
+                }
+                if needs_reload {
+                    if ui
+                        .button("刷新核对")
+                        .loading(loading)
+                        .disabled(loading || busy)
+                        .clicked()
+                        && !loading
+                        && !busy
+                    {
+                        action = Some(QueueRetryAction::Reload);
+                    }
+                } else {
+                    let retry_button = ui
+                        .button(if busy { "正在重试…" } else { "重试" })
+                        .primary()
+                        .loading(busy)
+                        .disabled(busy || loading || !can_retry)
+                        .response();
+                    if retry_button.clicked() && !busy && !loading && can_retry {
+                        action = Some(QueueRetryAction::Retry);
+                    }
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("queue-retry") && !busy && !loading {
+        Some(QueueRetryAction::Cancel)
     } else {
         action
     }
@@ -4654,6 +4922,14 @@ struct NativeApp {
     queue_steer_uncertain: bool,
     queue_steer_message: Option<String>,
     queue_steer_request_id: u64,
+    queue_retry_target: Option<QueueRetryTarget>,
+    queue_retry_source: Option<QueueRetrySource>,
+    queue_retry_busy: bool,
+    queue_retry_loading: bool,
+    queue_retry_uncertain: bool,
+    queue_retry_message: Option<String>,
+    queue_retry_request_id: u64,
+    queue_retry_client_id: Option<String>,
     queue_add_request_id: u64,
     capability_state: CapabilityState,
     capability_request_id: u64,
@@ -4752,6 +5028,14 @@ impl NativeApp {
             queue_steer_uncertain: false,
             queue_steer_message: None,
             queue_steer_request_id: 0,
+            queue_retry_target: None,
+            queue_retry_source: None,
+            queue_retry_busy: false,
+            queue_retry_loading: false,
+            queue_retry_uncertain: false,
+            queue_retry_message: None,
+            queue_retry_request_id: 0,
+            queue_retry_client_id: None,
             queue_add_request_id: 0,
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
@@ -4787,6 +5071,7 @@ impl NativeApp {
         self.reset_queue_get();
         self.reset_queue_update();
         self.reset_queue_steer();
+        self.reset_queue_retry();
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
@@ -4828,6 +5113,7 @@ impl NativeApp {
         self.reset_queue_get();
         self.reset_queue_update();
         self.reset_queue_steer();
+        self.reset_queue_retry();
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
@@ -4912,6 +5198,17 @@ impl NativeApp {
         self.queue_steer_loading = false;
         self.queue_steer_uncertain = false;
         self.queue_steer_message = None;
+    }
+
+    fn reset_queue_retry(&mut self) {
+        self.queue_retry_request_id = self.queue_retry_request_id.wrapping_add(1);
+        self.queue_retry_target = None;
+        self.queue_retry_source = None;
+        self.queue_retry_busy = false;
+        self.queue_retry_loading = false;
+        self.queue_retry_uncertain = false;
+        self.queue_retry_message = None;
+        self.queue_retry_client_id = None;
     }
 
     fn close_queue_get(&mut self) -> Option<String> {
@@ -5500,6 +5797,20 @@ impl App for NativeApp {
                             {
                                 self.reset_queue_steer();
                             }
+                            let stale_retry_target =
+                                self.queue_retry_target.as_ref().is_some_and(|target| {
+                                    !snapshot.items.iter().any(|item| {
+                                        item.id == target.id
+                                            && item.kind == queue::QueueKind::FollowUp
+                                            && item.status == QueueStatus::Paused
+                                    })
+                                });
+                            if stale_retry_target
+                                && !self.queue_retry_busy
+                                && !self.queue_retry_loading
+                            {
+                                self.reset_queue_retry();
+                            }
                             QueueState::Loaded {
                                 snapshot,
                                 refreshing: false,
@@ -5740,6 +6051,117 @@ impl App for NativeApp {
                                 self.queue_steer_uncertain = false;
                             } else {
                                 self.queue_steer_uncertain = true;
+                            }
+                        }
+                    }
+                }
+                UiEvent::QueueRetryBodyLoaded {
+                    generation,
+                    thread_id,
+                    queue_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_retry(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_retry_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                            &queue_id,
+                            self.queue_retry_target
+                                .as_ref()
+                                .map(|target| target.id.as_str()),
+                        )
+                    {
+                        continue;
+                    }
+                    self.queue_retry_loading = false;
+                    self.queue_retry_source = None;
+                    self.queue_retry_client_id = None;
+                    match result {
+                        Ok(source) if queue_retry_source_eligible(&source) => {
+                            self.queue_retry_client_id = Some(
+                                source
+                                    .client_user_message_id
+                                    .clone()
+                                    .unwrap_or_else(next_client_user_message_id),
+                            );
+                            self.queue_retry_source = Some(source);
+                            self.queue_retry_message = None;
+                        }
+                        Ok(_) => {
+                            self.queue_retry_message =
+                                Some(QUEUE_RETRY_SOURCE_INELIGIBLE.to_owned());
+                        }
+                        Err(error) => {
+                            self.queue_retry_message =
+                                Some(queue_retry_source_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::QueueRetried {
+                    generation,
+                    thread_id,
+                    queue_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_retry(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_retry_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                            &queue_id,
+                            self.queue_retry_target
+                                .as_ref()
+                                .map(|target| target.id.as_str()),
+                        )
+                    {
+                        continue;
+                    }
+                    self.queue_retry_busy = false;
+                    self.queue_retry_source = None;
+                    match result {
+                        Ok(outcome) => {
+                            self.queue_retry_message = match outcome.outcome {
+                                QueueRetryOutcome::Retried => None,
+                                QueueRetryOutcome::DuplicateId => {
+                                    Some(QUEUE_RETRY_ADD_DUPLICATE_ID.to_owned())
+                                }
+                                QueueRetryOutcome::PartialRejected => {
+                                    Some(QUEUE_RETRY_PARTIAL_REJECTED.to_owned())
+                                }
+                                QueueRetryOutcome::PartialUnconfirmed => {
+                                    Some(QUEUE_RETRY_PARTIAL_UNCONFIRMED.to_owned())
+                                }
+                            };
+                            if outcome.outcome == QueueRetryOutcome::Retried {
+                                self.queue_retry_target = None;
+                                self.queue_retry_loading = false;
+                                self.queue_retry_uncertain = false;
+                                self.queue_retry_client_id = None;
+                                self.queue_retry_request_id =
+                                    self.queue_retry_request_id.wrapping_add(1);
+                            } else {
+                                self.queue_retry_uncertain = true;
+                                self.queue_retry_client_id = None;
+                            }
+                        }
+                        Err(error) => {
+                            self.queue_retry_message =
+                                Some(queue_retry_add_error_text(&error).to_owned());
+                            if matches!(error.code, Some(-32602 | -32003 | -32004 | -32005)) {
+                                self.queue_retry_uncertain = false;
+                                self.queue_retry_client_id = None;
+                            } else {
+                                self.queue_retry_uncertain = true;
+                                self.queue_retry_client_id = None;
                             }
                         }
                     }
@@ -6043,6 +6465,7 @@ impl App for NativeApp {
         let mut start_queue_get: Option<QueueGetTarget> = None;
         let mut start_queue_update: Option<QueueUpdateTarget> = None;
         let mut start_queue_steer: Option<QueueSteerTarget> = None;
+        let mut start_queue_retry: Option<QueueRetryTarget> = None;
         let mut refresh_approvals = false;
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
@@ -6060,6 +6483,9 @@ impl App for NativeApp {
         }
         if self.queue_steer_target.is_none() && ui.is_dialog_open("queue-steer") {
             ui.close_dialog("queue-steer");
+        }
+        if self.queue_retry_target.is_none() && ui.is_dialog_open("queue-retry") {
+            ui.close_dialog("queue-retry");
         }
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -6260,6 +6686,8 @@ impl App for NativeApp {
                                     &mut start_queue_steer,
                                     self.queue_steer_busy,
                                     steer_available,
+                                    &mut start_queue_retry,
+                                    self.queue_retry_busy,
                                 );
                             }
                             WorkbenchView::Capabilities => render_capabilities_panel(
@@ -6353,6 +6781,34 @@ impl App for NativeApp {
                 self.queue_update_loading = false;
                 self.queue_update_uncertain = true;
                 self.queue_update_message =
+                    Some("读取请求未发出：Harness 宿主已关闭，请重新连接".into());
+            }
+        }
+        if let Some(target) = start_queue_retry.take()
+            && let Some(thread_id) = self.selected_thread.clone()
+        {
+            self.queue_retry_request_id = self.queue_retry_request_id.wrapping_add(1);
+            let request_id = self.queue_retry_request_id;
+            self.queue_retry_target = Some(target.clone());
+            self.queue_retry_source = None;
+            self.queue_retry_client_id = None;
+            self.queue_retry_message = None;
+            self.queue_retry_busy = false;
+            self.queue_retry_uncertain = false;
+            self.queue_retry_loading = true;
+            ui.open_dialog("queue-retry");
+            if self
+                .commands
+                .try_send(WorkerCommand::GetQueueForRetry {
+                    thread_id,
+                    queue_id: target.id,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.queue_retry_loading = false;
+                self.queue_retry_uncertain = true;
+                self.queue_retry_message =
                     Some("读取请求未发出：Harness 宿主已关闭，请重新连接".into());
             }
         }
@@ -6645,6 +7101,101 @@ impl App for NativeApp {
                                 "转为当前回合请求未发出：Harness 宿主已关闭，请重新连接".into(),
                             );
                         }
+                    }
+                }
+            }
+            None => {}
+        }
+        let retry_action = if let Some(target) = self.queue_retry_target.as_ref() {
+            render_queue_retry_dialog(
+                ui,
+                target,
+                self.queue_retry_source.as_ref(),
+                live_queue_paused_followup(&self.queue_state, &target.id),
+                self.queue_retry_client_id.is_some(),
+                self.queue_retry_busy,
+                self.queue_retry_loading,
+                self.queue_retry_uncertain,
+                self.queue_retry_message.as_deref(),
+            )
+        } else {
+            None
+        };
+        match retry_action {
+            Some(QueueRetryAction::Cancel) => {
+                if !self.queue_retry_busy && !self.queue_retry_loading {
+                    self.reset_queue_retry();
+                }
+            }
+            Some(QueueRetryAction::Reload) => {
+                if !self.queue_retry_busy
+                    && !self.queue_retry_loading
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_retry_target.clone(),
+                    )
+                {
+                    self.queue_retry_request_id = self.queue_retry_request_id.wrapping_add(1);
+                    let request_id = self.queue_retry_request_id;
+                    self.queue_retry_source = None;
+                    self.queue_retry_client_id = None;
+                    self.queue_retry_loading = true;
+                    self.queue_retry_uncertain = false;
+                    self.queue_retry_message = None;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::GetQueueForRetry {
+                            thread_id,
+                            queue_id: target.id,
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.queue_retry_loading = false;
+                        self.queue_retry_uncertain = true;
+                        self.queue_retry_message =
+                            Some("刷新请求未发出：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+            Some(QueueRetryAction::Retry) => {
+                if !self.queue_retry_busy
+                    && !self.queue_retry_loading
+                    && !self.queue_retry_uncertain
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_retry_target.clone(),
+                    )
+                    && live_queue_paused_followup(&self.queue_state, &target.id)
+                    && let (Some(source), Some(client_id)) = (
+                        self.queue_retry_source.as_ref(),
+                        self.queue_retry_client_id.clone(),
+                    )
+                    && queue_retry_source_eligible(source)
+                {
+                    self.queue_retry_request_id = self.queue_retry_request_id.wrapping_add(1);
+                    let request_id = self.queue_retry_request_id;
+                    self.queue_retry_busy = true;
+                    self.queue_retry_message = None;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::RetryQueue {
+                            thread_id,
+                            queue_id: target.id,
+                            input: source.input.clone(),
+                            client_user_message_id: client_id,
+                            skill_ids: source.skill_ids.clone(),
+                            auto_compaction: source.auto_compaction.clone(),
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.queue_retry_busy = false;
+                        self.queue_retry_source = None;
+                        self.queue_retry_client_id = None;
+                        self.queue_retry_uncertain = true;
+                        self.queue_retry_message =
+                            Some("重试请求未发出：Harness 宿主已关闭，请重新连接".into());
                     }
                 }
             }

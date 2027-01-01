@@ -1,3 +1,7 @@
+## 0.2.0-rc.1727 - 2027-01-02
+
+- 为 CPUI 原生队列增加暂停项重试（[Issue #5622](https://github.com/can4hou6joeng4/boss-harness/issues/5622)）：仅暂停的后续消息可重试，先经 `queue/get` 核对完整未截断正文与暂停原因，按 Electron 规则排除已写入会话或已关联既有请求的条目。重试复用原 `clientUserMessageId`、技能与自动压缩设置调用 `queue/add`，新增成功且标识不同时再撤回原暂停项；部分成功或未确认保留核对入口，固定错误文案不回显正文，绑定连接代际、线程、请求令牌与队列标识，不自动重试。更新原生预览文档与离线回归；候选号不代表已发布。
+
 ## 0.2.0-rc.1726 - 2027-01-02
 
 - 为 CPUI 原生队列增加转为当前回合（[Issue #5620](https://github.com/can4hou6joeng4/boss-harness/issues/5620)）：仅 `queued` 的后续消息可发起转向，先经 `queue/get` 核对完整未截断正文以及不带技能与自动压缩覆盖，并要求当前已观察到且匹配的运行中回合。发送 `queue/steer` 仅携带 `threadId`、`queueId`、`expectedTurnId`，由内核原子提升而不组合撤回再添加；回执严格校验 `queueItem.id/kind/status/input/expectedTurnId`，正文不进入回执与调试输出。请求绑定连接代际、选中线程、请求令牌与队列标识，固定错误文案；仅成功或明确拒绝刷新队列，未确认结果隐藏发送入口并只允许手动刷新核对，不会自动重试。候选号不代表已发布。
