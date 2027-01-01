@@ -1,3 +1,7 @@
+## 0.2.0-rc.1722 - 2027-01-01
+
+- 修复 provider 在建立流前同步失败时缺少模型 attempt/error 审计（[Issue #5611](https://github.com/can4hou6joeng4/boss-harness/issues/5611)）：已进入 provider 调用的请求统一记录一次失败 attempt 与模型错误，不伪造 `model_usage`；请求前取消保持不建档；补充合成 provider 离线契约回归。候选号不代表已发布。
+
 ## 0.2.0-rc.1721 - 2027-01-01
 
 - 修复预压缩 provider attempt 在取消或流异常后缺少 `context_summary_usage` 归属（[Issue #4850](https://github.com/can4hou6joeng4/boss-harness/issues/4850)）：已发起的摘要请求即使没有终态 usage 也记录一次 `usage=null` 的未上报 attempt，保留取消 / 失败状态，不伪造零用量；补充离线契约回归。候选号不代表已发布。

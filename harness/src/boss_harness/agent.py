@@ -2237,9 +2237,16 @@ class TurnRunner:
                     "请求已取消" if reason == "aborted" else "模型请求失败")
             return notify_event(N_MODEL_RETRY_ENDED, payload)
 
-        stream = self.provider.stream(request)
+        stream = None
         try:
-            while True:
+            if self.cancelled():
+                interrupted = True
+            else:
+                # 建立 provider 流本身也可能同步失败；它已经进入本轮模型调用，
+                # 必须走与首个 next() 异常相同的 attempt/error 收尾。
+                start_initial_attempt()
+                stream = self.provider.stream(request)
+            while stream is not None:
                 if self.cancelled():
                     interrupted = True
                     break
