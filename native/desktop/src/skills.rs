@@ -12,15 +12,18 @@ struct Skill {
     id: String,
     name: String,
     description: String,
+    digest: String,
+    writable: bool,
     origin: &'static str,
 }
 
-const MAX_SKILL_BYTES: usize = 64 * 1024;
-const MAX_ROOT_CHARS: usize = 4096;
+pub(super) const MAX_SKILL_BYTES: usize = 64 * 1024;
+pub(super) const MAX_ROOT_CHARS: usize = 4096;
 
 pub(super) struct SkillBody {
     id: String,
     content: String,
+    digest: String,
     bytes: usize,
     limit_bytes: usize,
 }
@@ -31,6 +34,7 @@ impl std::fmt::Debug for SkillBody {
             .debug_struct("SkillBody")
             .field("id", &self.id)
             .field("content", &"[redacted]")
+            .field("digest", &self.digest)
             .field("bytes", &self.bytes)
             .field("limit_bytes", &self.limit_bytes)
             .finish()
@@ -40,6 +44,10 @@ impl std::fmt::Debug for SkillBody {
 impl SkillBody {
     pub(super) fn content(&self) -> &str {
         &self.content
+    }
+
+    pub(super) fn digest(&self) -> &str {
+        &self.digest
     }
 }
 
@@ -229,11 +237,14 @@ pub(super) fn parse_catalog(response: &Value) -> Option<Catalog> {
         {
             return None;
         }
+        let label = origin(row)?;
         skills.push(Skill {
             id: id.to_owned(),
             name: display_text(row, "name", 200, flag(row, "nameTruncated")?)?,
             description: display_text(row, "description", 500, flag(row, "descriptionTruncated")?)?,
-            origin: origin(row)?,
+            digest: digest.to_owned(),
+            writable: label.starts_with("工作区"),
+            origin: label,
         });
     }
     Some(Catalog {
@@ -246,7 +257,7 @@ pub(super) fn parse_catalog(response: &Value) -> Option<Catalog> {
 }
 
 /// 校验单个技能描述符（目录条目与正文回执共用同一口径），返回 id。
-fn valid_descriptor(row: &Value) -> Option<&str> {
+pub(super) fn valid_descriptor(row: &Value) -> Option<&str> {
     let id = row.get("id")?.as_str()?;
     let digest = row.get("digest")?.as_str()?;
     if !valid_display_text(id, 200, false)
@@ -290,9 +301,11 @@ pub(super) fn parse_skill_read(response: &Value, expected_id: &str) -> Option<Sk
             return None;
         }
     }
+    let digest = response.get("digest")?.as_str()?.to_owned();
     Some(SkillBody {
         id: id.to_owned(),
         content: content.to_owned(),
+        digest,
         bytes: bytes as usize,
         limit_bytes: limit_bytes as usize,
     })
@@ -322,6 +335,9 @@ pub(super) enum PanelAction {
     None,
     RefreshCatalog,
     ReadBody(String),
+    Create,
+    Edit { id: String, digest: String },
+    Delete { id: String, digest: String },
 }
 
 impl Panel {
@@ -387,6 +403,30 @@ impl Panel {
         self.clear_selection();
     }
 
+    pub(super) fn writable_skills(&self) -> Vec<(String, String)> {
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .skills
+                    .iter()
+                    .filter(|skill| skill.writable)
+                    .map(|skill| (skill.id.clone(), skill.digest.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn digest_of(&self, skill_id: &str) -> Option<String> {
+        self.snapshot.as_ref().and_then(|snapshot| {
+            snapshot
+                .skills
+                .iter()
+                .find(|skill| skill.id == skill_id && skill.writable)
+                .map(|skill| skill.digest.clone())
+        })
+    }
+
     pub(super) fn selected_id(&self) -> Option<&str> {
         self.selected_id.as_deref()
     }
@@ -439,6 +479,25 @@ impl Panel {
             .loading(initial || self.loading)
             .clicked();
         let mut read_id: Option<String> = None;
+        let mut create = false;
+        let mut edit: Option<(String, String)> = None;
+        let mut delete: Option<(String, String)> = None;
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(8)
+            .children(|ui| {
+                ui.heading("技能");
+                if ui
+                    .button("新建技能")
+                    .aria_label("新建技能")
+                    .outline()
+                    .clicked()
+                {
+                    create = true;
+                }
+            });
         ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
             if let Some(error) = self.error {
                 let message = match error {
@@ -486,13 +545,32 @@ impl Panel {
                         .gap(8)
                         .children(|ui| {
                             ui.text(&skill.name).font_bold();
-                            if ui
-                                .button("查看正文")
-                                .aria_label(format!("查看技能 {} 正文", skill.name))
-                                .clicked()
-                            {
-                                read_id = Some(skill.id.clone());
-                            }
+                            ui.row().gap(6).children(|ui| {
+                                if skill.writable
+                                    && ui
+                                        .button("修改")
+                                        .aria_label(format!("修改技能 {}", skill.name))
+                                        .clicked()
+                                {
+                                    edit = Some((skill.id.clone(), skill.digest.clone()));
+                                }
+                                if skill.writable
+                                    && ui
+                                        .button("删除")
+                                        .aria_label(format!("删除技能 {}", skill.name))
+                                        .danger()
+                                        .clicked()
+                                {
+                                    delete = Some((skill.id.clone(), skill.digest.clone()));
+                                }
+                                if ui
+                                    .button("查看正文")
+                                    .aria_label(format!("查看技能 {} 正文", skill.name))
+                                    .clicked()
+                                {
+                                    read_id = Some(skill.id.clone());
+                                }
+                            });
                         });
                     ui.text(skill.origin).text_sm().muted();
                     if !skill.description.is_empty() {
@@ -501,6 +579,15 @@ impl Panel {
                 });
             }
         });
+        if create {
+            return PanelAction::Create;
+        }
+        if let Some((id, digest)) = edit {
+            return PanelAction::Edit { id, digest };
+        }
+        if let Some((id, digest)) = delete {
+            return PanelAction::Delete { id, digest };
+        }
         if let Some(id) = read_id {
             return PanelAction::ReadBody(id);
         }

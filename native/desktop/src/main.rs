@@ -24,6 +24,7 @@ mod queue_remove;
 mod queue_retry;
 mod queue_steer;
 mod queue_update;
+mod skill_write;
 mod skills;
 mod stream;
 mod thread_archive;
@@ -655,6 +656,19 @@ enum WorkerCommand {
         skill_id: String,
         request_id: u64,
     },
+    ReadSkillBodyForEdit {
+        generation: u64,
+        skill_id: String,
+        request_id: u64,
+    },
+    MutateSkill {
+        generation: u64,
+        request_id: u64,
+        kind: skill_write::MutationKind,
+        target_id: String,
+        method: &'static str,
+        params: Value,
+    },
     Shutdown,
 }
 
@@ -856,6 +870,19 @@ enum UiEvent {
         skill_id: String,
         request_id: u64,
         result: Result<skills::SkillBody, skills::ReadError>,
+    },
+    SkillEditBody {
+        generation: u64,
+        skill_id: String,
+        request_id: u64,
+        result: Result<skills::SkillBody, skills::ReadError>,
+    },
+    SkillMutated {
+        generation: u64,
+        request_id: u64,
+        kind: skill_write::MutationKind,
+        target_id: String,
+        result: Result<skill_write::MutationReceipt, RpcError>,
     },
 }
 
@@ -1688,6 +1715,17 @@ impl HarnessProcess {
             .map_err(|_| skills::ReadError::Failed)?
             .ok_or(skills::ReadError::Unsupported)?;
         skills::parse_skill_read(&response, skill_id).ok_or(skills::ReadError::Failed)
+    }
+
+    fn mutate_skill(
+        &mut self,
+        kind: skill_write::MutationKind,
+        target_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<skill_write::MutationReceipt, RpcError> {
+        let response = self.request_with_error(method, params, REQUEST_TIMEOUT)?;
+        skill_write::parse_mutation_response(kind, target_id, &response)
     }
 
     fn read_capabilities(
@@ -2741,6 +2779,8 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut list_request_id = 0_u64;
     let mut pending_skills = None;
     let mut pending_skill_body = None;
+    let mut pending_skill_edit_body = None;
+    let mut pending_skill_mutation = None;
     loop {
         if let Some(event) = pending_skills.take() {
             match events.try_send(event) {
@@ -2756,6 +2796,26 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
             match events.try_send(event) {
                 Ok(()) => {}
                 Err(mpsc::TrySendError::Full(event)) => pending_skill_body = Some(event),
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+            }
+            if let Some(waker) = &waker {
+                waker.wake();
+            }
+        }
+        if let Some(event) = pending_skill_edit_body.take() {
+            match events.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::TrySendError::Full(event)) => pending_skill_edit_body = Some(event),
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+            }
+            if let Some(waker) = &waker {
+                waker.wake();
+            }
+        }
+        if let Some(event) = pending_skill_mutation.take() {
+            match events.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::TrySendError::Full(event)) => pending_skill_mutation = Some(event),
                 Err(mpsc::TrySendError::Disconnected(_)) => break,
             }
             if let Some(waker) = &waker {
@@ -2901,6 +2961,8 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
             } => {
                 pending_skills = None;
                 pending_skill_body = None;
+                pending_skill_edit_body = None;
+                pending_skill_mutation = None;
                 generation = generation.wrapping_add(1);
                 archived_filter = archived;
                 list_request_id = request_id;
@@ -3799,6 +3861,46 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         generation,
                         skill_id,
                         request_id,
+                        result,
+                    });
+                }
+            }
+            WorkerCommand::ReadSkillBodyForEdit {
+                generation: requested,
+                skill_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or(skills::ReadError::Failed)
+                        .and_then(|child| child.read_skill_body(&skill_id));
+                    pending_skill_edit_body = Some(UiEvent::SkillEditBody {
+                        generation,
+                        skill_id,
+                        request_id,
+                        result,
+                    });
+                }
+            }
+            WorkerCommand::MutateSkill {
+                generation: requested,
+                request_id,
+                kind,
+                target_id,
+                method,
+                params,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 不可用"))
+                        .and_then(|child| child.mutate_skill(kind, &target_id, method, params));
+                    pending_skill_mutation = Some(UiEvent::SkillMutated {
+                        generation,
+                        request_id,
+                        kind,
+                        target_id,
                         result,
                     });
                 }
@@ -5659,6 +5761,8 @@ struct NativeApp {
     approval_refresh: bool,
     view: WorkbenchView,
     skills: skills::Panel,
+    skill_editor: skill_write::Editor,
+    skill_mutation_request_id: u64,
     queue_request_id: u64,
     queue_remove_target: Option<QueueRemoveTarget>,
     queue_remove_busy: bool,
@@ -5773,6 +5877,8 @@ impl NativeApp {
             approval_refresh: false,
             view: WorkbenchView::History,
             skills: skills::Panel::default(),
+            skill_editor: skill_write::Editor::default(),
+            skill_mutation_request_id: 0,
             queue_request_id: 0,
             queue_remove_target: None,
             queue_remove_busy: false,
@@ -6011,6 +6117,119 @@ impl NativeApp {
         self.instructions_open = false;
     }
 
+    fn request_skills_refresh(&mut self) {
+        let request_id = self.skills.begin();
+        let generation = self.generation;
+        if self
+            .commands
+            .try_send(WorkerCommand::ReadSkills {
+                generation,
+                request_id,
+            })
+            .is_err()
+        {
+            self.skills.finish(
+                generation,
+                generation,
+                request_id,
+                Err(skills::ReadError::Busy),
+            );
+        }
+    }
+
+    fn open_skill_edit(&mut self, skill_id: String, _digest: String) {
+        let Some(digest) = self.skills.digest_of(&skill_id) else {
+            return;
+        };
+        let request_id = self.skill_editor.open_edit(skill_id.clone(), digest);
+        let generation = self.generation;
+        if self
+            .commands
+            .try_send(WorkerCommand::ReadSkillBodyForEdit {
+                generation,
+                skill_id: skill_id.clone(),
+                request_id,
+            })
+            .is_err()
+        {
+            self.skill_editor.finish_edit_body(
+                generation,
+                generation,
+                request_id,
+                &skill_id,
+                Err(skills::ReadError::Busy),
+            );
+        }
+    }
+
+    fn handle_skill_editor_action(&mut self, action: skill_write::EditorAction) {
+        match action {
+            skill_write::EditorAction::None => {}
+            skill_write::EditorAction::Close => self.skill_editor.close(),
+            skill_write::EditorAction::ReloadCatalog => {
+                self.skill_editor.close();
+                self.request_skills_refresh();
+            }
+            skill_write::EditorAction::RequestEditBody {
+                skill_id,
+                request_id,
+            } => {
+                let generation = self.generation;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadSkillBodyForEdit {
+                        generation,
+                        skill_id: skill_id.clone(),
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.skill_editor.finish_edit_body(
+                        generation,
+                        generation,
+                        request_id,
+                        &skill_id,
+                        Err(skills::ReadError::Busy),
+                    );
+                }
+            }
+            skill_write::EditorAction::Submit {
+                request_id,
+                mutation,
+            } => {
+                let kind = mutation.kind();
+                let target_id = match &mutation {
+                    skill_write::Mutation::Create { id, .. }
+                    | skill_write::Mutation::Write { id, .. }
+                    | skill_write::Mutation::Delete { id, .. } => id.clone(),
+                };
+                let (method, params) = mutation.request();
+                self.skill_mutation_request_id = request_id;
+                let generation = self.generation;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::MutateSkill {
+                        generation,
+                        request_id,
+                        kind,
+                        target_id: target_id.clone(),
+                        method,
+                        params,
+                    })
+                    .is_err()
+                {
+                    let _ = self.skill_editor.finish_mutation(
+                        generation,
+                        generation,
+                        request_id,
+                        kind,
+                        Err(RpcError::message("Harness 宿主已关闭")),
+                    );
+                }
+            }
+        }
+    }
+
     fn start_skill_body(&mut self, skill_id: String) {
         let request_id = self.skills.select(skill_id.clone());
         let generation = self.generation;
@@ -6068,6 +6287,7 @@ impl App for NativeApp {
                     }
                     if generation != self.generation || !matches!(state, ConnectionState::Ready) {
                         self.skills.reset();
+                        self.skill_editor.reset();
                     }
                     let failed_queue_get_target =
                         if matches!(state, ConnectionState::Failed(_) | ConnectionState::Stopped) {
@@ -7183,6 +7403,10 @@ impl App for NativeApp {
                 } => {
                     self.skills
                         .finish(generation, self.generation, request_id, result);
+                    if matches!(self.state, ConnectionState::Ready) {
+                        let writable = self.skills.writable_skills();
+                        self.skill_editor.on_catalog_changed(&writable);
+                    }
                 }
                 UiEvent::SkillBody {
                     generation,
@@ -7197,6 +7421,54 @@ impl App for NativeApp {
                         &skill_id,
                         result,
                     );
+                }
+                UiEvent::SkillEditBody {
+                    generation,
+                    skill_id,
+                    request_id,
+                    result,
+                } => {
+                    self.skill_editor.finish_edit_body(
+                        generation,
+                        self.generation,
+                        request_id,
+                        &skill_id,
+                        result,
+                    );
+                }
+                UiEvent::SkillMutated {
+                    generation,
+                    request_id,
+                    kind,
+                    target_id,
+                    result,
+                } => {
+                    if !skill_write::accepts_skill_mutation(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.skill_mutation_request_id,
+                    ) {
+                        continue;
+                    }
+                    let outcome = self.skill_editor.finish_mutation(
+                        generation,
+                        self.generation,
+                        request_id,
+                        kind,
+                        result,
+                    );
+                    match outcome {
+                        skill_write::MutationOutcome::Ignored => continue,
+                        skill_write::MutationOutcome::Rejected => {
+                            self.request_skills_refresh();
+                        }
+                        skill_write::MutationOutcome::Succeeded => {
+                            let _ = target_id;
+                            self.request_skills_refresh();
+                        }
+                        skill_write::MutationOutcome::Uncertain => {}
+                    }
                 }
                 UiEvent::Capabilities {
                     generation,
@@ -8377,7 +8649,21 @@ impl App for NativeApp {
             skills::PanelAction::ReadBody(skill_id) => {
                 self.start_skill_body(skill_id);
             }
+            skills::PanelAction::Create => {
+                self.skill_editor.open_create();
+                ui.open_dialog("skill-editor");
+            }
+            skills::PanelAction::Edit { id, digest } => {
+                self.open_skill_edit(id, digest);
+                ui.open_dialog("skill-editor");
+            }
+            skills::PanelAction::Delete { id, digest } => {
+                self.skill_editor.open_delete(id, digest);
+                ui.open_dialog("skill-delete");
+            }
         }
+        let editor_action = self.skill_editor.render(ui);
+        self.handle_skill_editor_action(editor_action);
         match self.skills.render_detail(ui) {
             skills::DetailAction::None => {}
             skills::DetailAction::Close => self.skills.close_detail(),
