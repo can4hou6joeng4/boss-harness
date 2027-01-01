@@ -1,3 +1,7 @@
+## 0.2.0-rc.1743 - 2027-01-02
+
+- 为 CPUI 原生上下文面板增加手动摘要启动与取消（[Issue #5654](https://github.com/can4hou6joeng4/boss-harness/issues/5654)）：压缩计划预览成功后提供「开始整理」按钮，确认弹窗展示来源条目、保留条目、估算保留 token 与截断回合，确认后调用 `context/compact/start`，仅发送 `threadId`、`throughTurnId`、`sourceDigest`（取自当前展示且属于选中会话的计划，不传 `model`/`keepRecentTokens`）；摘要任务面板对 `running` 且无 `reason` 的手动/自动任务提供「取消摘要」按钮，确认后调用 `context/compact/abort`（仅 `jobId`）。回执整体校验：启动任务与会话/截止回合/来源摘要匹配、任务标识不得复用旧任务、状态合法、非 `branchSummary`；取消回执 `aborted` 为严格布尔且任务与会话/来源摘要匹配；摘要在 `Debug` 中脱敏。错误映射固定文案且不回显 RPC 正文：明确拒绝（-32602/-32003/-32004/-32005）清除计划并要求重新预览后再启动，取消被拒后重新读取任务，`COMPACTION_JOB_NOT_FOUND` 明确提示任务不存在；未知结果隐藏操作并只允许手动重新预览/读取，不自动重试、不自动重复启动或取消。启动成功刷新上下文并展示新任务；事件绑定连接代际、选中会话、请求编号、任务标识与来源摘要，切换会话、清空或断开时重置并丢弃迟到回执。新增离线单测；候选号不代表已发布。
+
 ## 0.2.0-rc.1742 - 2027-01-02
 
 - 为 CPUI 原生工作台增加只读摘要任务读取（[Issue #5652](https://github.com/can4hou6joeng4/boss-harness/issues/5652)）：新增「摘要任务」标签页，调用既有 `context/compact/read`，仅发送 `jobId`（`[A-Za-z0-9_-]{1,128}`），不启动、不取消摘要，不新增 RPC 方法或权限。`compaction_job.rs` 按 Electron `contextJob.ts` 口径整体校验回执：任务与会话标识匹配、截止回合与 64 位小写十六进制来源摘要（Debug 脱敏）、状态枚举 running/completed/failed/cancelled、可选 `kind` 仅允许 `branchSummary`（该类型明确提示不在核对范围）、触发原因 threshold/budget/overflow、受控文本按码点截断（code 120、message 4096、模型 200、档位 64）、非负安全整数计数、严格布尔 `requestRejected` 与最多 10000 条合法 `abandonedTurnIds`；任何字段不符整体拒绝。展示状态、触发原因、回合、摘要模型/线路/档位、模型请求数、字符进度、保留条目与估算 token、首条保留项、拒绝标记、被放弃回合数及失败码与说明。错误映射固定文案且不回显 RPC 正文：`COMPACTION_JOB_NOT_FOUND` 明确提示任务不存在或已过期；事件绑定连接代际、选中会话、请求编号与任务标识；切换会话、清空选择或断开时重置并丢弃迟到回执，不自动重试。新增离线单测；候选号不代表已发布。

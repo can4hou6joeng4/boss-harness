@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 mod capability;
 mod compact_plan;
+mod compaction_control;
 mod compaction_job;
 mod composer;
 mod composer_skills;
@@ -67,8 +68,15 @@ use capability::{
     CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
 };
 use compact_plan::{
-    COMPACT_PLAN_BUSY, COMPACT_PLAN_UNSUPPORTED, CompactionPlan, accepts_compact_plan,
-    compact_plan_error_text, compact_plan_params, parse_compact_plan,
+    COMPACT_PLAN_BUSY, CompactionPlan, accepts_compact_plan, compact_plan_error_text,
+    compact_plan_params, parse_compact_plan,
+};
+use compaction_control::{
+    COMPACT_ABORT_BUSY, COMPACT_START_BUSY, CompactionAbort, CompactionStart,
+    accepts_compaction_abort, accepts_compaction_start, compaction_abort_error_text,
+    compaction_abort_params, compaction_abort_should_refresh, compaction_start_error_text,
+    compaction_start_params, compaction_start_should_refresh, parse_compaction_abort,
+    parse_compaction_start,
 };
 use compaction_job::{
     COMPACTION_JOB_BUSY, COMPACTION_JOB_INVALID_ID, CompactionJob, accepts_compaction_job,
@@ -557,6 +565,45 @@ enum CompactPlanState {
     Failed(String),
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct CompactionStartTarget {
+    thread_id: String,
+    through_turn_id: String,
+    source_digest: String,
+    source_item_count: u64,
+    retained_item_count: u64,
+    estimated_retained_tokens: u64,
+}
+
+impl std::fmt::Debug for CompactionStartTarget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CompactionStartTarget")
+            .field("thread_id", &self.thread_id)
+            .field("through_turn_id", &self.through_turn_id)
+            .field("source_digest", &"[redacted]")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct CompactionAbortTarget {
+    job_id: String,
+    thread_id: String,
+    source_digest: String,
+}
+
+impl std::fmt::Debug for CompactionAbortTarget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CompactionAbortTarget")
+            .field("job_id", &self.job_id)
+            .field("thread_id", &self.thread_id)
+            .field("source_digest", &"[redacted]")
+            .finish()
+    }
+}
+
 enum ContextEditState {
     Idle,
     Loading,
@@ -800,6 +847,20 @@ enum WorkerCommand {
         generation: u64,
         thread_id: String,
         job_id: String,
+        request_id: u64,
+    },
+    StartCompaction {
+        generation: u64,
+        thread_id: String,
+        through_turn_id: String,
+        source_digest: String,
+        request_id: u64,
+    },
+    AbortCompaction {
+        generation: u64,
+        thread_id: String,
+        job_id: String,
+        source_digest: String,
         request_id: u64,
     },
     ReadTaskCheck {
@@ -1049,6 +1110,22 @@ enum UiEvent {
         job_id: String,
         request_id: u64,
         result: Result<CompactionJob, String>,
+    },
+    CompactionStarted {
+        generation: u64,
+        thread_id: String,
+        through_turn_id: String,
+        source_digest: String,
+        request_id: u64,
+        result: Result<CompactionStart, RpcError>,
+    },
+    CompactionAborted {
+        generation: u64,
+        thread_id: String,
+        job_id: String,
+        source_digest: String,
+        request_id: u64,
+        result: Result<CompactionAbort, RpcError>,
     },
     TaskCheckRead {
         generation: u64,
@@ -2109,6 +2186,42 @@ impl HarnessProcess {
             )
             .map_err(|error| compaction_job_error_text(&error).to_owned())?;
         parse_compaction_job(&response, job_id)
+    }
+
+    fn start_compaction(
+        &mut self,
+        thread_id: &str,
+        through_turn_id: &str,
+        source_digest: &str,
+        prior_job_id: Option<&str>,
+    ) -> Result<CompactionStart, RpcError> {
+        let response = self.request_with_error(
+            "context/compact/start",
+            compaction_start_params(thread_id, through_turn_id, source_digest),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_compaction_start(
+            &response,
+            thread_id,
+            through_turn_id,
+            source_digest,
+            prior_job_id,
+        )
+        .map_err(RpcError::from)
+    }
+
+    fn abort_compaction(
+        &mut self,
+        job_id: &str,
+        thread_id: &str,
+        source_digest: &str,
+    ) -> Result<CompactionAbort, RpcError> {
+        let response = self.request_with_error(
+            "context/compact/abort",
+            compaction_abort_params(job_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_compaction_abort(&response, job_id, thread_id, source_digest).map_err(RpcError::from)
     }
 
     fn read_task_check(
@@ -4522,6 +4635,65 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::StartCompaction {
+                generation: requested,
+                thread_id,
+                through_turn_id,
+                source_digest,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主不可用"))
+                        .and_then(|child| {
+                            child.start_compaction(
+                                &thread_id,
+                                &through_turn_id,
+                                &source_digest,
+                                None,
+                            )
+                        });
+                    let _ = events.send(UiEvent::CompactionStarted {
+                        generation,
+                        thread_id,
+                        through_turn_id,
+                        source_digest,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::AbortCompaction {
+                generation: requested,
+                thread_id,
+                job_id,
+                source_digest,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主不可用"))
+                        .and_then(|child| {
+                            child.abort_compaction(&job_id, &thread_id, &source_digest)
+                        });
+                    let _ = events.send(UiEvent::CompactionAborted {
+                        generation,
+                        thread_id,
+                        job_id,
+                        source_digest,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadTaskCheck {
                 generation: requested,
                 thread_id,
@@ -6038,6 +6210,122 @@ fn render_context_edit_dialog(
     action
 }
 
+enum CompactionDialogAction {
+    None,
+    Close,
+    Reload,
+    Confirm,
+}
+
+fn render_compaction_start_dialog(
+    ui: &mut Ui<'_>,
+    target: &CompactionStartTarget,
+    busy: bool,
+    uncertain: bool,
+    message: Option<&str>,
+) -> CompactionDialogAction {
+    let mut action = CompactionDialogAction::None;
+    let shown = ui
+        .dialog("compaction-start")
+        .title("开始手动整理")
+        .children(|ui| {
+            ui.text(format!("会话：{}", compact_plan_display(&target.thread_id)));
+            ui.text(format!(
+                "截断到回合：{}",
+                compact_plan_display(&target.through_turn_id)
+            ));
+            ui.text(format!(
+                "来源条目 {} · 保留条目 {} · 估算保留 {} token",
+                target.source_item_count,
+                target.retained_item_count,
+                target.estimated_retained_tokens
+            ));
+            if uncertain {
+                ui.text("开始整理结果未确认，请先重新预览压缩计划并核对摘要任务。");
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                let cancel_button = ui.button("取消").disabled(busy).response();
+                ui.focus_on_open(&cancel_button);
+                if cancel_button.clicked() && !busy {
+                    ui.close_dialog("compaction-start");
+                    action = CompactionDialogAction::Close;
+                }
+                if uncertain {
+                    if ui.button("重新预览计划").disabled(busy).clicked() && !busy {
+                        action = CompactionDialogAction::Reload;
+                    }
+                } else if ui
+                    .button("确认开始整理")
+                    .primary()
+                    .loading(busy)
+                    .disabled(busy)
+                    .clicked()
+                    && !busy
+                {
+                    action = CompactionDialogAction::Confirm;
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("compaction-start") && !busy {
+        CompactionDialogAction::Close
+    } else {
+        action
+    }
+}
+
+fn render_compaction_abort_dialog(
+    ui: &mut Ui<'_>,
+    target: &CompactionAbortTarget,
+    busy: bool,
+    uncertain: bool,
+    message: Option<&str>,
+) -> CompactionDialogAction {
+    let mut action = CompactionDialogAction::None;
+    let shown = ui
+        .dialog("compaction-abort")
+        .title("取消摘要任务")
+        .children(|ui| {
+            ui.text(format!("摘要任务：{}", target.job_id));
+            ui.text(format!("会话：{}", compact_plan_display(&target.thread_id)));
+            if uncertain {
+                ui.text("取消结果未确认，请先重新读取摘要任务核对状态。");
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                let cancel_button = ui.button("返回").disabled(busy).response();
+                ui.focus_on_open(&cancel_button);
+                if cancel_button.clicked() && !busy {
+                    ui.close_dialog("compaction-abort");
+                    action = CompactionDialogAction::Close;
+                }
+                if uncertain {
+                    if ui.button("重新读取任务").disabled(busy).clicked() && !busy {
+                        action = CompactionDialogAction::Reload;
+                    }
+                } else if ui
+                    .button("确认取消摘要")
+                    .danger()
+                    .loading(busy)
+                    .disabled(busy)
+                    .clicked()
+                    && !busy
+                {
+                    action = CompactionDialogAction::Confirm;
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("compaction-abort") && !busy {
+        CompactionDialogAction::Close
+    } else {
+        action
+    }
+}
+
 fn render_context_panel(
     ui: &mut Ui<'_>,
     selected_thread: Option<&str>,
@@ -6049,6 +6337,7 @@ fn render_context_panel(
     branch_summary_request: &mut Option<String>,
     compact_plan_state: &CompactPlanState,
     compact_plan_request: &mut bool,
+    compaction_start_open: &mut bool,
     context_edit_open: &mut bool,
 ) {
     if selected_thread.is_none() {
@@ -6118,16 +6407,20 @@ fn render_context_panel(
                     session_branch_summary_read,
                     branch_summary_request,
                 );
-                render_compact_plan_panel(ui, compact_plan_state);
+                render_compact_plan_panel(ui, compact_plan_state, compaction_start_open);
             });
         }
     }
     if !matches!(state, ContextState::Loaded { .. }) {
-        render_compact_plan_panel(ui, compact_plan_state);
+        render_compact_plan_panel(ui, compact_plan_state, compaction_start_open);
     }
 }
 
-fn render_compact_plan_panel(ui: &mut Ui<'_>, state: &CompactPlanState) {
+fn render_compact_plan_panel(
+    ui: &mut Ui<'_>,
+    state: &CompactPlanState,
+    start_requested: &mut bool,
+) {
     match state {
         CompactPlanState::Idle => {}
         CompactPlanState::Loading => {
@@ -6164,6 +6457,14 @@ fn render_compact_plan_panel(ui: &mut Ui<'_>, state: &CompactPlanState) {
                 compact_plan_display(&plan.first_item_id),
                 compact_plan_display(&plan.last_item_id)
             ));
+            if ui
+                .button("开始整理")
+                .aria_label("开始手动整理")
+                .primary()
+                .clicked()
+            {
+                *start_requested = true;
+            }
         }
     }
 }
@@ -7206,6 +7507,15 @@ struct NativeApp {
     reasoning_dialog_open: bool,
     compact_plan_state: CompactPlanState,
     compact_plan_request_id: u64,
+    compaction_start_target: Option<CompactionStartTarget>,
+    compaction_start_busy: bool,
+    compaction_start_uncertain: bool,
+    compaction_start_message: Option<String>,
+    compaction_abort_target: Option<CompactionAbortTarget>,
+    compaction_abort_busy: bool,
+    compaction_abort_uncertain: bool,
+    compaction_abort_message: Option<String>,
+    compaction_request_id: u64,
     context_edit_state: ContextEditState,
     context_edit_item: Option<String>,
     context_edit_request_id: u64,
@@ -7361,6 +7671,15 @@ impl NativeApp {
             reasoning_dialog_open: false,
             compact_plan_state: CompactPlanState::Idle,
             compact_plan_request_id: 0,
+            compaction_start_target: None,
+            compaction_start_busy: false,
+            compaction_start_uncertain: false,
+            compaction_start_message: None,
+            compaction_abort_target: None,
+            compaction_abort_busy: false,
+            compaction_abort_uncertain: false,
+            compaction_abort_message: None,
+            compaction_request_id: 0,
             context_edit_state: ContextEditState::Idle,
             context_edit_item: None,
             context_edit_request_id: 0,
@@ -7477,6 +7796,7 @@ impl NativeApp {
         self.capability_state = CapabilityState::Idle;
         self.context_state = ContextState::Idle;
         self.reset_compact_plan();
+        self.reset_compaction_control();
         self.reset_context_edit();
         self.reset_reasoning();
         self.usage_state = UsageState::Idle;
@@ -7522,6 +7842,7 @@ impl NativeApp {
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
         self.reset_compact_plan();
+        self.reset_compaction_control();
         self.reset_context_edit();
         self.reset_reasoning();
         self.reset_usage();
@@ -7637,6 +7958,18 @@ impl NativeApp {
     fn reset_compact_plan(&mut self) {
         self.compact_plan_request_id = self.compact_plan_request_id.wrapping_add(1);
         self.compact_plan_state = CompactPlanState::Idle;
+    }
+
+    fn reset_compaction_control(&mut self) {
+        self.compaction_request_id = self.compaction_request_id.wrapping_add(1);
+        self.compaction_start_target = None;
+        self.compaction_start_busy = false;
+        self.compaction_start_uncertain = false;
+        self.compaction_start_message = None;
+        self.compaction_abort_target = None;
+        self.compaction_abort_busy = false;
+        self.compaction_abort_uncertain = false;
+        self.compaction_abort_message = None;
     }
 
     fn reset_context_edit(&mut self) {
@@ -7840,6 +8173,7 @@ impl App for NativeApp {
                         self.session_branch_summary_read = false;
                         self.reset_export();
                         self.reset_compaction_job();
+                        self.reset_compaction_control();
                         self.reset_task_check();
                         self.thread_export = false;
                     }
@@ -9193,6 +9527,140 @@ impl App for NativeApp {
                         Err(error) => ExportState::Failed(export_error_text(&error).to_owned()),
                     };
                 }
+                UiEvent::CompactionStarted {
+                    generation,
+                    thread_id,
+                    through_turn_id,
+                    source_digest,
+                    request_id,
+                    result,
+                } => {
+                    let target = self.compaction_start_target.clone();
+                    if generation != self.generation
+                        || request_id != self.compaction_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                        || self.selected_thread.as_deref() != Some(thread_id.as_str())
+                        || target.as_ref().is_none_or(|target| {
+                            target.thread_id != thread_id
+                                || target.through_turn_id != through_turn_id
+                                || target.source_digest != source_digest
+                        })
+                        || !accepts_compaction_start(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.compaction_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                            &source_digest,
+                            target.as_ref().map(|target| target.source_digest.as_str()),
+                        )
+                    {
+                        continue;
+                    }
+                    self.compaction_start_busy = false;
+                    match result {
+                        Ok(started) => {
+                            self.compaction_start_target = None;
+                            self.compaction_start_uncertain = false;
+                            self.compaction_start_message = None;
+                            self.compact_plan_state = CompactPlanState::Idle;
+                            self.compact_plan_request_id =
+                                self.compact_plan_request_id.wrapping_add(1);
+                            self.compaction_job_request_id =
+                                self.compaction_job_request_id.wrapping_add(1);
+                            self.compaction_job_id = started.job.job_id.clone();
+                            self.compaction_job_state = CompactionJobState::Loaded(started.job);
+                            self.instructions_refresh_pending = true;
+                        }
+                        Err(error) => {
+                            let text = compaction_start_error_text(&error);
+                            if compaction_start_should_refresh(&Err(error)) {
+                                self.compact_plan_state = CompactPlanState::Idle;
+                                self.compact_plan_request_id =
+                                    self.compact_plan_request_id.wrapping_add(1);
+                                self.compaction_start_uncertain = false;
+                                self.compaction_start_message = Some(text.to_owned());
+                            } else {
+                                self.compaction_start_uncertain = true;
+                                self.compaction_start_message = Some(text.to_owned());
+                            }
+                        }
+                    }
+                }
+                UiEvent::CompactionAborted {
+                    generation,
+                    thread_id,
+                    job_id,
+                    source_digest,
+                    request_id,
+                    result,
+                } => {
+                    let target = self.compaction_abort_target.clone();
+                    if generation != self.generation
+                        || request_id != self.compaction_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                        || self.selected_thread.as_deref() != Some(thread_id.as_str())
+                        || target.as_ref().is_none_or(|target| {
+                            target.thread_id != thread_id
+                                || target.job_id != job_id
+                                || target.source_digest != source_digest
+                        })
+                        || !accepts_compaction_abort(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.compaction_request_id,
+                            &job_id,
+                            target.as_ref().map(|target| target.job_id.as_str()),
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                        )
+                    {
+                        continue;
+                    }
+                    self.compaction_abort_busy = false;
+                    match result {
+                        Ok(aborted) => {
+                            self.compaction_abort_target = None;
+                            self.compaction_abort_uncertain = false;
+                            self.compaction_abort_message = None;
+                            self.compaction_job_request_id =
+                                self.compaction_job_request_id.wrapping_add(1);
+                            self.compaction_job_id = aborted.job.job_id.clone();
+                            self.compaction_job_state = CompactionJobState::Loaded(aborted.job);
+                            self.instructions_refresh_pending = true;
+                        }
+                        Err(error) => {
+                            let text = compaction_abort_error_text(&error);
+                            if compaction_abort_should_refresh(&Err(error)) {
+                                self.compaction_abort_uncertain = false;
+                                self.compaction_abort_message = Some(text.to_owned());
+                                self.compaction_job_request_id =
+                                    self.compaction_job_request_id.wrapping_add(1);
+                                self.compaction_job_id = job_id.clone();
+                                self.compaction_job_state = CompactionJobState::Loading;
+                                if self
+                                    .commands
+                                    .try_send(WorkerCommand::ReadCompactionJob {
+                                        generation: self.generation,
+                                        thread_id: thread_id.clone(),
+                                        job_id: job_id.clone(),
+                                        request_id: self.compaction_job_request_id,
+                                    })
+                                    .is_err()
+                                {
+                                    self.compaction_job_state = CompactionJobState::Failed(
+                                        compaction_job::COMPACTION_JOB_FAILED.to_owned(),
+                                    );
+                                }
+                            } else {
+                                self.compaction_abort_uncertain = true;
+                                self.compaction_abort_message = Some(text.to_owned());
+                            }
+                        }
+                    }
+                }
                 UiEvent::CompactionJobRead {
                     generation,
                     thread_id,
@@ -9653,6 +10121,8 @@ impl App for NativeApp {
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
         let mut compact_plan_request = false;
+        let mut compaction_start_open = false;
+        let mut compaction_abort_open = false;
         let mut context_edit_open = false;
         let mut refresh_usage = false;
         let mut refresh_export = false;
@@ -9936,6 +10406,7 @@ impl App for NativeApp {
                                 &mut branch_summary_request,
                                 &self.compact_plan_state,
                                 &mut compact_plan_request,
+                                &mut compaction_start_open,
                                 &mut context_edit_open,
                             ),
                             WorkbenchView::Usage => render_usage_panel(
@@ -9965,6 +10436,7 @@ impl App for NativeApp {
                                     self.selected_thread.as_deref(),
                                     &mut self.compaction_job_id,
                                     &self.compaction_job_state,
+                                    &mut compaction_abort_open,
                                 );
                             }
                             WorkbenchView::TaskCheck => {
@@ -11214,6 +11686,198 @@ impl App for NativeApp {
                     self.approval_desk.finish_respond(&approval_id);
                     self.approval_desk_message =
                         Some("审批裁决失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            }
+        }
+        let ready_thread = self
+            .selected_thread
+            .clone()
+            .filter(|_| matches!(self.state, ConnectionState::Ready));
+        if compaction_start_open && !selection_changed {
+            if let (Some(thread_id), CompactPlanState::Loaded(plan)) =
+                (ready_thread.as_deref(), &self.compact_plan_state)
+                && plan.thread_id == thread_id
+            {
+                self.compaction_start_target = Some(CompactionStartTarget {
+                    thread_id: plan.thread_id.clone(),
+                    through_turn_id: plan.through_turn_id.clone(),
+                    source_digest: plan.source_digest.clone(),
+                    source_item_count: plan.source_item_count,
+                    retained_item_count: plan.retained_item_count,
+                    estimated_retained_tokens: plan.estimated_retained_tokens,
+                });
+                self.compaction_start_busy = false;
+                self.compaction_start_uncertain = false;
+                self.compaction_start_message = None;
+                self.compaction_request_id = self.compaction_request_id.wrapping_add(1);
+                ui.open_dialog("compaction-start");
+            }
+        }
+        if compaction_abort_open && !selection_changed {
+            if let (Some(thread_id), CompactionJobState::Loaded(job)) =
+                (ready_thread.as_deref(), &self.compaction_job_state)
+                && job.thread_id == thread_id
+                && job.status == "running"
+                && job.reason.is_none()
+            {
+                self.compaction_abort_target = Some(CompactionAbortTarget {
+                    job_id: job.job_id.clone(),
+                    thread_id: job.thread_id.clone(),
+                    source_digest: job.source_digest.clone(),
+                });
+                self.compaction_abort_busy = false;
+                self.compaction_abort_uncertain = false;
+                self.compaction_abort_message = None;
+                self.compaction_request_id = self.compaction_request_id.wrapping_add(1);
+                ui.open_dialog("compaction-abort");
+            }
+        }
+        if (self.compaction_start_target.is_none() || ready_thread.is_none())
+            && ui.is_dialog_open("compaction-start")
+        {
+            ui.close_dialog("compaction-start");
+        }
+        if (self.compaction_abort_target.is_none() || ready_thread.is_none())
+            && ui.is_dialog_open("compaction-abort")
+        {
+            ui.close_dialog("compaction-abort");
+        }
+        if self.compaction_start_target.is_some() && ready_thread.is_some() {
+            let target = self.compaction_start_target.clone();
+            if let Some(target) = target {
+                if !ui.is_dialog_open("compaction-start") {
+                    ui.open_dialog("compaction-start");
+                }
+                let action = render_compaction_start_dialog(
+                    ui,
+                    &target,
+                    self.compaction_start_busy,
+                    self.compaction_start_uncertain,
+                    self.compaction_start_message.as_deref(),
+                );
+                match action {
+                    CompactionDialogAction::None => {}
+                    CompactionDialogAction::Close => {
+                        if !self.compaction_start_busy {
+                            self.compaction_start_target = None;
+                            self.compaction_start_message = None;
+                            self.compaction_start_uncertain = false;
+                            self.compaction_request_id = self.compaction_request_id.wrapping_add(1);
+                        }
+                    }
+                    CompactionDialogAction::Reload => {
+                        if !self.compaction_start_busy {
+                            self.compact_plan_request_id =
+                                self.compact_plan_request_id.wrapping_add(1);
+                            self.compact_plan_state = CompactPlanState::Loading;
+                            if self
+                                .commands
+                                .try_send(WorkerCommand::ReadCompactPlan {
+                                    generation: self.generation,
+                                    thread_id: target.thread_id.clone(),
+                                    request_id: self.compact_plan_request_id,
+                                })
+                                .is_err()
+                            {
+                                self.compact_plan_state =
+                                    CompactPlanState::Failed(COMPACT_PLAN_BUSY.to_owned());
+                                self.compaction_start_message = Some(COMPACT_START_BUSY.to_owned());
+                            }
+                        }
+                    }
+                    CompactionDialogAction::Confirm => {
+                        if !self.compaction_start_busy {
+                            self.compaction_request_id = self.compaction_request_id.wrapping_add(1);
+                            self.compaction_start_busy = true;
+                            self.compaction_start_message = None;
+                            if self
+                                .commands
+                                .try_send(WorkerCommand::StartCompaction {
+                                    generation: self.generation,
+                                    thread_id: target.thread_id.clone(),
+                                    through_turn_id: target.through_turn_id.clone(),
+                                    source_digest: target.source_digest.clone(),
+                                    request_id: self.compaction_request_id,
+                                })
+                                .is_err()
+                            {
+                                self.compaction_start_busy = false;
+                                self.compaction_start_message =
+                                    Some("开始整理未发出，请重新预览压缩计划后再试".to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if self.compaction_abort_target.is_some() && ready_thread.is_some() {
+            let target = self.compaction_abort_target.clone();
+            if let Some(target) = target {
+                if !ui.is_dialog_open("compaction-abort") {
+                    ui.open_dialog("compaction-abort");
+                }
+                let action = render_compaction_abort_dialog(
+                    ui,
+                    &target,
+                    self.compaction_abort_busy,
+                    self.compaction_abort_uncertain,
+                    self.compaction_abort_message.as_deref(),
+                );
+                match action {
+                    CompactionDialogAction::None => {}
+                    CompactionDialogAction::Close => {
+                        if !self.compaction_abort_busy {
+                            self.compaction_abort_target = None;
+                            self.compaction_abort_message = None;
+                            self.compaction_abort_uncertain = false;
+                            self.compaction_request_id = self.compaction_request_id.wrapping_add(1);
+                        }
+                    }
+                    CompactionDialogAction::Reload => {
+                        if !self.compaction_abort_busy {
+                            self.compaction_job_id = target.job_id.clone();
+                            self.compaction_job_request_id =
+                                self.compaction_job_request_id.wrapping_add(1);
+                            self.compaction_job_state = CompactionJobState::Loading;
+                            if self
+                                .commands
+                                .try_send(WorkerCommand::ReadCompactionJob {
+                                    generation: self.generation,
+                                    thread_id: target.thread_id.clone(),
+                                    job_id: target.job_id.clone(),
+                                    request_id: self.compaction_job_request_id,
+                                })
+                                .is_err()
+                            {
+                                self.compaction_job_state = CompactionJobState::Failed(
+                                    "读取摘要任务失败：Harness 宿主不可用".to_owned(),
+                                );
+                                self.compaction_abort_message = Some(COMPACT_ABORT_BUSY.to_owned());
+                            }
+                        }
+                    }
+                    CompactionDialogAction::Confirm => {
+                        if !self.compaction_abort_busy {
+                            self.compaction_request_id = self.compaction_request_id.wrapping_add(1);
+                            self.compaction_abort_busy = true;
+                            self.compaction_abort_message = None;
+                            if self
+                                .commands
+                                .try_send(WorkerCommand::AbortCompaction {
+                                    generation: self.generation,
+                                    thread_id: target.thread_id.clone(),
+                                    job_id: target.job_id.clone(),
+                                    source_digest: target.source_digest.clone(),
+                                    request_id: self.compaction_request_id,
+                                })
+                                .is_err()
+                            {
+                                self.compaction_abort_busy = false;
+                                self.compaction_abort_message =
+                                    Some("取消摘要未发出，请重新读取摘要任务后再试".to_owned());
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -12998,8 +13662,9 @@ fn render_compaction_job_panel(
     selected_thread: Option<&str>,
     job_id: &mut String,
     state: &CompactionJobState,
+    abort_requested: &mut bool,
 ) -> bool {
-    ui.text("摘要任务（只读，不启动、不取消摘要）");
+    ui.text("摘要任务（手动摘要可取消，取消前会二次确认）");
     if selected_thread.is_none() {
         ui.text("选择一个会话后读取摘要任务");
         return false;
@@ -13122,6 +13787,16 @@ fn render_compaction_job_panel(
             if let Some(message) = &job.message {
                 ui.alert(task_check_display(message).as_str())
                     .title("内核说明");
+            }
+            if job.status == "running" && job.reason.is_none() {
+                if ui
+                    .button("取消摘要")
+                    .aria_label("取消运行中的手动摘要")
+                    .danger()
+                    .clicked()
+                {
+                    *abort_requested = true;
+                }
             }
         }
     }
