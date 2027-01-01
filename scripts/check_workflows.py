@@ -58,10 +58,10 @@ DEPENDENCY_REVIEW_ALLOWED_LICENSES = (
     "Zlib",
 )
 DEPENDENCY_REVIEW_WORKSPACE_PURL_EXCEPTIONS = (
-    "pkg:npm/boss-harness-desktop@0.2.0-rc.1732",
-    "pkg:npm/%40boss-harness/app-client@0.2.0-rc.1732",
-    "pkg:npm/%40boss-harness/protocol@0.2.0-rc.1732",
-    "pkg:npm/%40boss-harness/shared@0.2.0-rc.1732",
+    "pkg:npm/boss-harness-desktop@0.2.0-rc.1733",
+    "pkg:npm/%40boss-harness/app-client@0.2.0-rc.1733",
+    "pkg:npm/%40boss-harness/protocol@0.2.0-rc.1733",
+    "pkg:npm/%40boss-harness/shared@0.2.0-rc.1733",
 )
 DEPENDENCY_REVIEW_WITH_INPUTS = frozenset({
     "allow-dependencies-licenses",

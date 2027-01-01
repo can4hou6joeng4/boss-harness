@@ -19,12 +19,17 @@ pub(super) fn queue_add_params(
     thread_id: &str,
     input: &str,
     client_user_message_id: &str,
+    skill_ids: &[String],
 ) -> Value {
-    serde_json::json!({
+    let mut params = serde_json::json!({
         "threadId": thread_id,
         "input": input,
         "clientUserMessageId": client_user_message_id,
-    })
+    });
+    if !skill_ids.is_empty() {
+        params["skillIds"] = serde_json::json!(skill_ids);
+    }
+    params
 }
 
 pub(super) fn queue_add_error_text(error: &RpcError) -> &'static str {
@@ -134,8 +139,12 @@ mod tests {
     #[test]
     fn params_carry_only_safe_follow_up_fields() {
         assert_eq!(
-            queue_add_params("thread-1", "hello", "n1"),
+            queue_add_params("thread-1", "hello", "n1", &[]),
             json!({"threadId":"thread-1","input":"hello","clientUserMessageId":"n1"})
+        );
+        assert_eq!(
+            queue_add_params("thread-1", "hello", "n1", &["a".to_owned()]),
+            json!({"threadId":"thread-1","input":"hello","clientUserMessageId":"n1","skillIds":["a"]})
         );
     }
 

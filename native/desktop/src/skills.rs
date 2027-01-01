@@ -8,13 +8,35 @@ use crate::{accepts_event, valid_display_char, valid_display_text};
 const MAX_ENTRIES: usize = 100;
 const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 
-struct Skill {
+pub(super) struct Skill {
     id: String,
     name: String,
     description: String,
     digest: String,
     writable: bool,
     origin: &'static str,
+}
+
+impl Skill {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            description: String::new(),
+            digest: "0".repeat(64),
+            writable: false,
+            origin: "测试",
+        }
+    }
 }
 
 pub(super) const MAX_SKILL_BYTES: usize = 64 * 1024;
@@ -425,6 +447,26 @@ impl Panel {
                 .find(|skill| skill.id == skill_id && skill.writable)
                 .map(|skill| skill.digest.clone())
         })
+    }
+
+    pub(super) fn needs_catalog_load(&self) -> bool {
+        self.snapshot.is_none() && !self.loading && self.error.is_none()
+    }
+
+    pub(super) fn catalog_choices(&self) -> Option<Vec<(String, String)>> {
+        self.snapshot.as_ref().map(|snapshot| {
+            snapshot
+                .skills
+                .iter()
+                .map(|skill| (skill.id.clone(), skill.name.clone()))
+                .collect()
+        })
+    }
+
+    pub(super) fn catalog_skills(&self) -> Option<&[Skill]> {
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.skills.as_slice())
     }
 
     pub(super) fn selected_id(&self) -> Option<&str> {

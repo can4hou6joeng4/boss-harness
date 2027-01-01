@@ -66,12 +66,17 @@ pub(super) fn turn_start_params(
     thread_id: &str,
     input: &str,
     client_user_message_id: &str,
+    skill_ids: &[String],
 ) -> Value {
-    serde_json::json!({
+    let mut params = serde_json::json!({
         "threadId": thread_id,
         "input": input,
         "clientUserMessageId": client_user_message_id,
-    })
+    });
+    if !skill_ids.is_empty() {
+        params["skillIds"] = serde_json::json!(skill_ids);
+    }
+    params
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,10 +159,13 @@ mod tests {
 
     #[test]
     fn turn_start_params_carry_required_fields() {
-        let params = turn_start_params("t1", "你好", "n1-1");
+        let params = turn_start_params("t1", "你好", "n1-1", &[]);
         assert_eq!(params["threadId"], json!("t1"));
         assert_eq!(params["input"], json!("你好"));
         assert_eq!(params["clientUserMessageId"], json!("n1-1"));
+        assert!(params.get("skillIds").is_none());
+        let params = turn_start_params("t1", "你好", "n1-1", &["a".to_owned()]);
+        assert_eq!(params["skillIds"], json!(["a"]));
     }
 
     #[test]

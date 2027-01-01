@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 mod capability;
 mod composer;
+mod composer_skills;
 mod context_panel;
 mod instructions;
 mod queue;
@@ -55,6 +56,9 @@ use composer::{
     classify_turn_interrupt_error, classify_turn_start_error, interrupt_outcome_text,
     next_client_user_message_id, parse_turn_interrupt_response, parse_turn_start_response,
     turn_interrupt_error_text, turn_interrupt_params, turn_start_error_text, turn_start_params,
+};
+use composer_skills::{
+    MAX_TURN_SKILLS, prune_missing, retain_unsubmitted, skill_ids_valid, toggle_skill,
 };
 use context_panel::{
     CONTEXT_BUSY, CONTEXT_READ_FAILED, ContextSnapshot, accepts_context_read,
@@ -547,6 +551,7 @@ enum WorkerCommand {
         thread_id: String,
         input: String,
         client_user_message_id: String,
+        skill_ids: Vec<String>,
         request_id: u64,
     },
     InterruptTurn {
@@ -578,6 +583,7 @@ enum WorkerCommand {
         thread_id: String,
         input: String,
         client_user_message_id: String,
+        skill_ids: Vec<String>,
         request_id: u64,
     },
     GetQueueForUpdate {
@@ -1604,10 +1610,11 @@ impl HarnessProcess {
         thread_id: &str,
         input: &str,
         client_user_message_id: &str,
+        skill_ids: &[String],
     ) -> Result<QueueAddition, RpcError> {
         let response = self.request_with_error(
             "queue/add",
-            queue_add_params(thread_id, input, client_user_message_id),
+            queue_add_params(thread_id, input, client_user_message_id, skill_ids),
             REQUEST_TIMEOUT,
         )?;
         parse_queue_add_response(&response, input, client_user_message_id)
@@ -3331,10 +3338,12 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 thread_id,
                 input,
                 client_user_message_id,
+                skill_ids,
                 request_id,
             } => {
                 if let Some(child) = process.as_mut() {
-                    let params = turn_start_params(&thread_id, &input, &client_user_message_id);
+                    let params =
+                        turn_start_params(&thread_id, &input, &client_user_message_id, &skill_ids);
                     let result = child
                         .request("turn/start", params)
                         .and_then(|response| parse_turn_start_response(&response));
@@ -3543,10 +3552,12 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 thread_id,
                 input,
                 client_user_message_id,
+                skill_ids,
                 request_id,
             } => {
                 if let Some(child) = process.as_mut() {
-                    let result = child.add_queue(&thread_id, &input, &client_user_message_id);
+                    let result =
+                        child.add_queue(&thread_id, &input, &client_user_message_id, &skill_ids);
                     if queue_add_should_refresh(&result)
                         && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
                     {
@@ -5497,6 +5508,8 @@ fn render_detail(
     desk: Option<(&mut ApprovalDesk, &Option<String>, &Option<String>)>,
     respond: &mut Option<(String, bool)>,
     composer: Option<&mut ComposerState>,
+    skill_choices: Option<&[(String, String)]>,
+    skill_selection_valid: bool,
     archive: Option<(&mut Option<String>, bool)>,
     rename: Option<(
         &mut Option<String>,
@@ -5632,7 +5645,8 @@ fn render_detail(
             }
             if let Some(composer) = composer {
                 let running = turn_state.is_some_and(|turn| turn.status == TurnStatus::Running);
-                let can_send = !composer.input.trim().is_empty() && !composer.sending;
+                let can_send =
+                    !composer.input.trim().is_empty() && !composer.sending && skill_selection_valid;
                 let submitted = ui
                     .text_input(&mut composer.input)
                     .placeholder(if running {
@@ -5641,6 +5655,39 @@ fn render_detail(
                         "输入消息，Enter 发送"
                     })
                     .submitted();
+                if let Some(choices) = skill_choices {
+                    if !choices.is_empty() {
+                        ui.row().gap(6).children(|ui| {
+                            ui.text(format!(
+                                "技能 {}/{}",
+                                composer.skill_ids.len(),
+                                MAX_TURN_SKILLS
+                            ));
+                        });
+                        ui.scroll().w_fill().max_h(96).children(|ui| {
+                            ui.row().gap(6).children(|ui| {
+                                for (id, name) in choices {
+                                    let selected = composer.skill_ids.iter().any(|s| s == id);
+                                    let button = ui.button(name);
+                                    let button = if selected { button.primary() } else { button };
+                                    if button
+                                        .aria_label(format!(
+                                            "{}技能 {}",
+                                            if selected { "取消选择" } else { "选择" },
+                                            name
+                                        ))
+                                        .disabled(composer.sending)
+                                        .clicked()
+                                    {
+                                        toggle_skill(&mut composer.skill_ids, id);
+                                    }
+                                }
+                            });
+                        });
+                    }
+                } else {
+                    ui.text("正在读取技能目录…");
+                }
                 let send_label = if running { "排队" } else { "发送" };
                 let send_clicked = ui
                     .button(send_label)
@@ -5842,6 +5889,8 @@ struct StreamDraft {
 #[derive(Clone, Debug, Default)]
 struct ComposerState {
     input: String,
+    skill_ids: Vec<String>,
+    pending_skill_ids: Option<Vec<String>>,
     sending: bool,
     error: Option<String>,
     pending_send: Option<String>,
@@ -5966,6 +6015,8 @@ impl NativeApp {
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
+        self.composer.pending_skill_ids = None;
+        self.composer.skill_ids.clear();
         self.composer.client_user_message_id = None;
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
@@ -6013,6 +6064,8 @@ impl NativeApp {
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
+        self.composer.pending_skill_ids = None;
+        self.composer.skill_ids.clear();
         self.composer.client_user_message_id = None;
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
@@ -6288,6 +6341,8 @@ impl App for NativeApp {
                     if generation != self.generation || !matches!(state, ConnectionState::Ready) {
                         self.skills.reset();
                         self.skill_editor.reset();
+                        self.composer.skill_ids.clear();
+                        self.composer.pending_skill_ids = None;
                     }
                     let failed_queue_get_target =
                         if matches!(state, ConnectionState::Failed(_) | ConnectionState::Stopped) {
@@ -6688,6 +6743,9 @@ impl App for NativeApp {
                             self.composer.input.clear();
                             self.composer.pending_send = None;
                             self.composer.client_user_message_id = None;
+                            if let Some(submitted) = self.composer.pending_skill_ids.take() {
+                                retain_unsubmitted(&mut self.composer.skill_ids, &submitted);
+                            }
                             self.composer.turn_id = Some(turn_id);
                             if deduplicated {
                                 self.composer.error = Some("已并入现有回合".into());
@@ -6708,6 +6766,7 @@ impl App for NativeApp {
                             };
                         }
                         Err(message) => {
+                            self.composer.pending_skill_ids = None;
                             let kind = classify_turn_start_error(&message);
                             self.composer.error = Some(turn_start_error_text(kind).to_owned());
                         }
@@ -6770,8 +6829,12 @@ impl App for NativeApp {
                             self.composer.input.clear();
                             self.composer.pending_send = None;
                             self.composer.client_user_message_id = None;
+                            if let Some(submitted) = self.composer.pending_skill_ids.take() {
+                                retain_unsubmitted(&mut self.composer.skill_ids, &submitted);
+                            }
                         }
                         Err(error) => {
+                            self.composer.pending_skill_ids = None;
                             self.composer.error = Some(queue_add_error_text(&error).to_owned());
                             if matches!(
                                 error.code,
@@ -7403,6 +7466,9 @@ impl App for NativeApp {
                 } => {
                     self.skills
                         .finish(generation, self.generation, request_id, result);
+                    if let Some(catalog) = self.skills.catalog_skills() {
+                        prune_missing(&mut self.composer.skill_ids, catalog);
+                    }
                     if matches!(self.state, ConnectionState::Ready) {
                         let writable = self.skills.writable_skills();
                         self.skill_editor.on_catalog_changed(&writable);
@@ -7572,7 +7638,16 @@ impl App for NativeApp {
                     .turn_states
                     .get(&thread_id)
                     .is_some_and(|state| state.status == TurnStatus::Running);
-                if !input.trim().is_empty() && !self.composer.sending {
+                let skills_ok =
+                    skill_ids_valid(&self.composer.skill_ids, self.skills.catalog_skills());
+                if !input.trim().is_empty() && !self.composer.sending && !skills_ok {
+                    self.composer.pending_send = Some(input);
+                    self.composer.error = Some(
+                        "所选技能尚未确认可用，请刷新技能目录或清除不可用技能后再发送。".into(),
+                    );
+                } else if !input.trim().is_empty() && !self.composer.sending {
+                    let submitted_skills = self.composer.skill_ids.clone();
+                    self.composer.pending_skill_ids = Some(submitted_skills.clone());
                     self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
                     let request_id = self.queue_add_request_id;
                     self.composer.sending = true;
@@ -7587,6 +7662,7 @@ impl App for NativeApp {
                             thread_id: thread_id.clone(),
                             input: input.clone(),
                             client_user_message_id,
+                            skill_ids: submitted_skills.clone(),
                             request_id,
                         }
                     } else {
@@ -7595,11 +7671,13 @@ impl App for NativeApp {
                             thread_id: thread_id.clone(),
                             input: input.clone(),
                             client_user_message_id,
+                            skill_ids: submitted_skills.clone(),
                             request_id: self.request_id,
                         }
                     };
                     if self.commands.try_send(command).is_err() {
                         self.composer.sending = false;
+                        self.composer.pending_skill_ids = None;
                         self.composer.pending_send = Some(input);
                         self.composer.error =
                             Some("发送失败：Harness 宿主已关闭，请重新连接".into());
@@ -7778,6 +7856,9 @@ impl App for NativeApp {
                         }
                     });
                     let mut workbench_load_more_threads = None;
+                    let skill_choices = self.skills.catalog_choices();
+                    let skill_selection_valid =
+                        skill_ids_valid(&self.composer.skill_ids, self.skills.catalog_skills());
                     let mut render_workbench = |ui: &mut Ui<'_>, selection: &mut Option<String>| {
                         let tabs = [
                             (WorkbenchView::History, "会话历史"),
@@ -7847,6 +7928,8 @@ impl App for NativeApp {
                                     }
                                     _ => None,
                                 },
+                                skill_choices.as_deref(),
+                                skill_selection_valid,
                                 match self.detail {
                                     DetailState::Loaded { .. }
                                         if self.selected_thread.is_some() =>
@@ -8729,6 +8812,12 @@ impl App for NativeApp {
         }
         if let Some(thread_id) = selected {
             self.select_thread(thread_id);
+        }
+        if matches!(self.state, ConnectionState::Ready)
+            && self.selected_thread.is_some()
+            && self.skills.needs_catalog_load()
+        {
+            self.request_skills_refresh();
         }
         if (retry_queue || refresh_queue) && !selection_changed {
             if let Some(thread_id) = self.selected_thread.clone() {
