@@ -17,6 +17,7 @@ mod capability;
 mod compact_plan;
 mod composer;
 mod composer_skills;
+mod context_edit;
 mod context_panel;
 mod export_preview;
 mod instructions;
@@ -75,6 +76,11 @@ use composer::{
 };
 use composer_skills::{
     MAX_TURN_SKILLS, prune_missing, retain_unsubmitted, skill_ids_valid, toggle_skill,
+};
+use context_edit::{
+    CONTEXT_EDIT_BUSY, CONTEXT_EDIT_READ_FAILED, ContextEditView, accepts_context_edit,
+    context_edit_error_text, context_edit_params, context_edit_read_params,
+    parse_context_edit_response, replacement_text_ok, valid_item_id,
 };
 use context_panel::{
     CONTEXT_BUSY, CONTEXT_READ_FAILED, ContextSnapshot, accepts_context_read,
@@ -524,6 +530,27 @@ enum CompactPlanState {
     Failed(String),
 }
 
+enum ContextEditState {
+    Idle,
+    Loading,
+    Loaded {
+        view: ContextEditView,
+        busy: bool,
+        uncertain: bool,
+        error: Option<String>,
+        notice: Option<String>,
+    },
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ContextEditAction {
+    None,
+    Close,
+    Reload,
+    Submit(Option<String>),
+}
+
 enum ReasoningState {
     Idle,
     Loading,
@@ -715,6 +742,20 @@ enum WorkerCommand {
     ReadCompactPlan {
         generation: u64,
         thread_id: String,
+        request_id: u64,
+    },
+    ReadContextEdit {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        request_id: u64,
+    },
+    SubmitContextEdit {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        source_digest: String,
+        replacement_text: Option<String>,
         request_id: u64,
     },
     ReadContext {
@@ -979,6 +1020,20 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<CompactionPlan, RpcError>,
+    },
+    ContextEditRead {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        request_id: u64,
+        result: Result<ContextEditView, String>,
+    },
+    ContextEdited {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        request_id: u64,
+        result: Result<ContextEditView, RpcError>,
     },
     ContextRead {
         generation: u64,
@@ -1933,6 +1988,36 @@ impl HarnessProcess {
         )?;
         parse_compact_plan(&response, thread_id)
             .map_err(|message| RpcError::message(message.as_str()))
+    }
+
+    fn read_context_edit(
+        &mut self,
+        thread_id: &str,
+        item_id: &str,
+    ) -> Result<ContextEditView, String> {
+        let response = self
+            .request_with_error(
+                "context/edit/read",
+                context_edit_read_params(thread_id, item_id),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|_| CONTEXT_EDIT_READ_FAILED.to_owned())?;
+        parse_context_edit_response(&response, thread_id, item_id)
+    }
+
+    fn submit_context_edit(
+        &mut self,
+        thread_id: &str,
+        item_id: &str,
+        source_digest: &str,
+        replacement_text: Option<&str>,
+    ) -> Result<ContextEditView, RpcError> {
+        let response = self.request_with_error(
+            "context/edit",
+            context_edit_params(thread_id, item_id, source_digest, replacement_text),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_context_edit_response(&response, thread_id, item_id).map_err(RpcError::from)
     }
 
     fn read_context(&mut self, thread_id: &str) -> Result<ContextSnapshot, String> {
@@ -4233,6 +4318,61 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadContextEdit {
+                generation: requested,
+                thread_id,
+                item_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| CONTEXT_EDIT_READ_FAILED.to_owned())
+                        .and_then(|child| child.read_context_edit(&thread_id, &item_id));
+                    let _ = events.send(UiEvent::ContextEditRead {
+                        generation,
+                        thread_id,
+                        item_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::SubmitContextEdit {
+                generation: requested,
+                thread_id,
+                item_id,
+                source_digest,
+                replacement_text,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主不可用"))
+                        .and_then(|child| {
+                            child.submit_context_edit(
+                                &thread_id,
+                                &item_id,
+                                &source_digest,
+                                replacement_text.as_deref(),
+                            )
+                        });
+                    let _ = events.send(UiEvent::ContextEdited {
+                        generation,
+                        thread_id,
+                        item_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadContext {
                 generation: requested,
                 thread_id,
@@ -5614,6 +5754,160 @@ fn render_usage_panel(
     }
 }
 
+fn render_context_edit_dialog(
+    ui: &mut Ui<'_>,
+    open: bool,
+    item_id: &mut String,
+    input: &mut String,
+    state: &ContextEditState,
+) -> ContextEditAction {
+    if !open {
+        if ui.is_dialog_open("context-edit") {
+            ui.close_dialog("context-edit");
+        }
+        return ContextEditAction::None;
+    }
+    let mut action = ContextEditAction::None;
+    let busy = matches!(state, ContextEditState::Loading)
+        || matches!(state, ContextEditState::Loaded { busy: true, .. });
+    let shown = ui
+        .dialog("context-edit")
+        .title("编辑上下文消息")
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .children(|ui| {
+                    ui.text("提交前会核对消息摘要");
+                    let close_button = ui
+                        .button("关闭")
+                        .aria_label("关闭编辑上下文消息")
+                        .disabled(busy)
+                        .response();
+                    ui.focus_on_open(&close_button);
+                    if close_button.clicked() && !busy {
+                        ui.close_dialog("context-edit");
+                        action = ContextEditAction::Close;
+                    }
+                });
+            match state {
+                ContextEditState::Idle | ContextEditState::Failed(_) => {
+                    if let ContextEditState::Failed(message) = state {
+                        ui.alert(message.as_str()).danger().title("读取失败");
+                    }
+                    ui.text_input(item_id).placeholder("输入消息标识").w_fill();
+                    let valid = valid_item_id(item_id.trim());
+                    ui.row().gap(8).justify_end().children(|ui| {
+                        if ui
+                            .button("读取消息")
+                            .aria_label("读取上下文消息")
+                            .disabled(!valid || busy)
+                            .clicked()
+                            && valid
+                        {
+                            action = ContextEditAction::Reload;
+                        }
+                    });
+                }
+                ContextEditState::Loading => {
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text("正在读取消息编辑状态…");
+                    });
+                }
+                ContextEditState::Loaded {
+                    view,
+                    busy,
+                    uncertain,
+                    error,
+                    notice,
+                } => {
+                    ui.text(format!("消息：{}", view.item_id));
+                    ui.text(format!(
+                        "可编辑：{} · 已排除：{}",
+                        if view.can_edit { "是" } else { "否" },
+                        if view.excluded { "是" } else { "否" }
+                    ));
+                    if let Some(reason) = &view.reason {
+                        ui.text(reason.as_str());
+                    }
+                    ui.text("原始正文：");
+                    ui.scroll().w_fill().max_h(160).children(|ui| {
+                        ui.text(view.original_text.as_str()).selectable();
+                    });
+                    if let Some(current) = &view.current_text {
+                        ui.text("当前正文：");
+                        ui.scroll().w_fill().max_h(160).children(|ui| {
+                            ui.text(current.as_str()).selectable();
+                        });
+                    }
+                    if let Some(message) = notice {
+                        ui.text(message.as_str());
+                    }
+                    if let Some(message) = error {
+                        ui.alert(message.as_str()).danger();
+                    }
+                    if *uncertain {
+                        ui.text("上次提交结果未确认；请重新读取核对后再操作。");
+                    } else if view.can_edit {
+                        ui.text_input(input)
+                            .placeholder("输入替换正文")
+                            .multiline(8)
+                            .w_fill();
+                        let chars = input.chars().count();
+                        ui.text(format!(
+                            "{chars} / {} 字符 · {} / {} 字节",
+                            context_edit::MAX_REPLACEMENT_CHARS,
+                            input.len(),
+                            context_edit::MAX_REPLACEMENT_BYTES
+                        ));
+                    } else {
+                        ui.text("当前消息不可编辑。");
+                    }
+                    ui.row().gap(8).justify_end().children(|ui| {
+                        if ui
+                            .button("重新读取")
+                            .aria_label("重新读取上下文消息")
+                            .disabled(*busy)
+                            .clicked()
+                            && !*busy
+                        {
+                            action = ContextEditAction::Reload;
+                        }
+                        if !*uncertain && view.can_edit {
+                            if ui
+                                .button("保存替换")
+                                .aria_label("保存替换正文")
+                                .disabled(*busy || !replacement_text_ok(input))
+                                .loading(*busy)
+                                .clicked()
+                                && !*busy
+                                && replacement_text_ok(input)
+                            {
+                                action = ContextEditAction::Submit(Some(input.clone()));
+                            }
+                            if ui
+                                .button("排除消息")
+                                .aria_label("排除该消息")
+                                .disabled(*busy)
+                                .clicked()
+                                && !*busy
+                            {
+                                action = ContextEditAction::Submit(None);
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    if shown.is_none() && ui.dialog_dismissed("context-edit") && !busy {
+        action = ContextEditAction::Close;
+    }
+    action
+}
+
 fn render_context_panel(
     ui: &mut Ui<'_>,
     selected_thread: Option<&str>,
@@ -5625,6 +5919,7 @@ fn render_context_panel(
     branch_summary_request: &mut Option<String>,
     compact_plan_state: &CompactPlanState,
     compact_plan_request: &mut bool,
+    context_edit_open: &mut bool,
 ) {
     if selected_thread.is_none() {
         ui.text("选择一个会话后查看上下文预算");
@@ -5644,6 +5939,9 @@ fn render_context_panel(
         .clicked()
     {
         *compact_plan_request = true;
+    }
+    if ui.button("编辑消息").aria_label("编辑上下文消息").clicked() {
+        *context_edit_open = true;
     }
     if ui
         .button("刷新上下文预算")
@@ -6778,6 +7076,11 @@ struct NativeApp {
     reasoning_dialog_open: bool,
     compact_plan_state: CompactPlanState,
     compact_plan_request_id: u64,
+    context_edit_state: ContextEditState,
+    context_edit_item: Option<String>,
+    context_edit_request_id: u64,
+    context_edit_input: String,
+    context_edit_open: bool,
     context_request_id: u64,
     usage_view: UsageView,
     usage_state: UsageState,
@@ -6921,6 +7224,11 @@ impl NativeApp {
             reasoning_dialog_open: false,
             compact_plan_state: CompactPlanState::Idle,
             compact_plan_request_id: 0,
+            context_edit_state: ContextEditState::Idle,
+            context_edit_item: None,
+            context_edit_request_id: 0,
+            context_edit_input: String::new(),
+            context_edit_open: false,
             context_request_id: 0,
             usage_view: UsageView::Log,
             usage_state: UsageState::Idle,
@@ -7013,6 +7321,7 @@ impl NativeApp {
         self.capability_state = CapabilityState::Idle;
         self.context_state = ContextState::Idle;
         self.reset_compact_plan();
+        self.reset_context_edit();
         self.reset_reasoning();
         self.usage_state = UsageState::Idle;
         self.stream_drafts.clear();
@@ -7057,6 +7366,7 @@ impl NativeApp {
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
         self.reset_compact_plan();
+        self.reset_context_edit();
         self.reset_reasoning();
         self.reset_usage();
         self.reset_export();
@@ -7169,6 +7479,14 @@ impl NativeApp {
     fn reset_compact_plan(&mut self) {
         self.compact_plan_request_id = self.compact_plan_request_id.wrapping_add(1);
         self.compact_plan_state = CompactPlanState::Idle;
+    }
+
+    fn reset_context_edit(&mut self) {
+        self.context_edit_request_id = self.context_edit_request_id.wrapping_add(1);
+        self.context_edit_state = ContextEditState::Idle;
+        self.context_edit_item = None;
+        self.context_edit_input.clear();
+        self.context_edit_open = false;
     }
 
     fn reset_instructions(&mut self) {
@@ -8825,6 +9143,105 @@ impl App for NativeApp {
                         });
                     }
                 }
+                UiEvent::ContextEditRead {
+                    generation,
+                    thread_id,
+                    item_id,
+                    request_id,
+                    result,
+                } => {
+                    let current_item = self.context_edit_item.as_deref();
+                    if !accepts_context_edit(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.context_edit_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &item_id,
+                        current_item,
+                    ) {
+                        continue;
+                    }
+                    self.context_edit_input.clear();
+                    self.context_edit_state = match result {
+                        Ok(view) => ContextEditState::Loaded {
+                            view,
+                            busy: false,
+                            uncertain: false,
+                            error: None,
+                            notice: None,
+                        },
+                        Err(message) => ContextEditState::Failed(message),
+                    };
+                }
+                UiEvent::ContextEdited {
+                    generation,
+                    thread_id,
+                    item_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_context_edit(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.context_edit_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &item_id,
+                        self.context_edit_item.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    let outcome = match result {
+                        Ok(view) => Some(view),
+                        Err(error) => {
+                            if matches!(error.code, Some(-32602 | -32004)) {
+                                self.context_edit_state = ContextEditState::Failed(
+                                    context_edit_error_text(&error).to_owned(),
+                                );
+                                // 明确拒绝后自动重新读取当前真值；未知结果不刷新、不重试。
+                                None
+                            } else {
+                                if let ContextEditState::Loaded { view, .. } =
+                                    &mut self.context_edit_state
+                                {
+                                    let mut previous = view.clone();
+                                    previous.source_digest.clear();
+                                    self.context_edit_state = ContextEditState::Loaded {
+                                        view: previous,
+                                        busy: false,
+                                        uncertain: true,
+                                        error: Some(context_edit_error_text(&error).to_owned()),
+                                        notice: None,
+                                    };
+                                }
+                                continue;
+                            }
+                        }
+                    };
+                    if let Some(view) = outcome {
+                        self.context_edit_input.clear();
+                        self.context_edit_state = ContextEditState::Loaded {
+                            view,
+                            busy: false,
+                            uncertain: false,
+                            error: None,
+                            notice: Some("已保存，当前上下文已更新。".to_owned()),
+                        };
+                        self.instructions_refresh_pending = true;
+                    } else if let Some(item) = self.context_edit_item.clone() {
+                        self.context_edit_request_id = self.context_edit_request_id.wrapping_add(1);
+                        self.context_edit_state = ContextEditState::Loading;
+                        let _ = self.commands.try_send(WorkerCommand::ReadContextEdit {
+                            generation: self.generation,
+                            thread_id,
+                            item_id: item,
+                            request_id: self.context_edit_request_id,
+                        });
+                    }
+                }
                 UiEvent::CompactPlanRead {
                     generation,
                     thread_id,
@@ -9023,6 +9440,7 @@ impl App for NativeApp {
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
         let mut compact_plan_request = false;
+        let mut context_edit_open = false;
         let mut refresh_usage = false;
         let mut refresh_export = false;
         let mut refresh_instructions = false;
@@ -9301,6 +9719,7 @@ impl App for NativeApp {
                                 &mut branch_summary_request,
                                 &self.compact_plan_state,
                                 &mut compact_plan_request,
+                                &mut context_edit_open,
                             ),
                             WorkbenchView::Usage => render_usage_panel(
                                 ui,
@@ -10165,6 +10584,108 @@ impl App for NativeApp {
             && matches!(self.capability_state, CapabilityState::Idle)
         {
             refresh_capabilities = true;
+        }
+        if context_edit_open {
+            self.context_edit_open = true;
+        }
+        if self.context_edit_open && self.selected_thread.is_some() {
+            if !ui.is_dialog_open("context-edit") {
+                ui.open_dialog("context-edit");
+            }
+        }
+        if self.context_edit_open && self.selected_thread.is_some() {
+            let mut item_id = self.context_edit_item.clone().unwrap_or_default();
+            let action = render_context_edit_dialog(
+                ui,
+                true,
+                &mut item_id,
+                &mut self.context_edit_input,
+                &self.context_edit_state,
+            );
+            match action {
+                ContextEditAction::None => {}
+                ContextEditAction::Close => {
+                    self.context_edit_state = ContextEditState::Idle;
+                    self.context_edit_item = None;
+                    self.context_edit_input.clear();
+                    self.context_edit_request_id = self.context_edit_request_id.wrapping_add(1);
+                    self.context_edit_open = false;
+                    ui.close_dialog("context-edit");
+                }
+                ContextEditAction::Reload => {
+                    if let Some(thread_id) = self.selected_thread.clone() {
+                        let candidate = item_id.trim().to_owned();
+                        if valid_item_id(&candidate) {
+                            self.context_edit_request_id =
+                                self.context_edit_request_id.wrapping_add(1);
+                            self.context_edit_item = Some(candidate.clone());
+                            self.context_edit_state = ContextEditState::Loading;
+                            if self
+                                .commands
+                                .try_send(WorkerCommand::ReadContextEdit {
+                                    generation: self.generation,
+                                    thread_id,
+                                    item_id: candidate,
+                                    request_id: self.context_edit_request_id,
+                                })
+                                .is_err()
+                            {
+                                self.context_edit_state =
+                                    ContextEditState::Failed(CONTEXT_EDIT_BUSY.to_owned());
+                            }
+                        }
+                    }
+                }
+                ContextEditAction::Submit(replacement_text) => {
+                    if let (
+                        Some(thread_id),
+                        Some(item_id),
+                        ContextEditState::Loaded {
+                            view,
+                            busy: false,
+                            uncertain: false,
+                            ..
+                        },
+                    ) = (
+                        self.selected_thread.clone(),
+                        self.context_edit_item.clone(),
+                        &self.context_edit_state,
+                    ) {
+                        if view.can_edit
+                            && replacement_text.as_deref().is_none_or(replacement_text_ok)
+                        {
+                            let source_digest = view.source_digest.clone();
+                            self.context_edit_request_id =
+                                self.context_edit_request_id.wrapping_add(1);
+                            if let ContextEditState::Loaded { busy, error, .. } =
+                                &mut self.context_edit_state
+                            {
+                                *busy = true;
+                                *error = None;
+                            }
+                            if self
+                                .commands
+                                .try_send(WorkerCommand::SubmitContextEdit {
+                                    generation: self.generation,
+                                    thread_id,
+                                    item_id,
+                                    source_digest,
+                                    replacement_text,
+                                    request_id: self.context_edit_request_id,
+                                })
+                                .is_err()
+                            {
+                                if let ContextEditState::Loaded { busy, error, .. } =
+                                    &mut self.context_edit_state
+                                {
+                                    *busy = false;
+                                    *error = Some(CONTEXT_EDIT_BUSY.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if ui.is_dialog_open("reasoning") {
             match render_reasoning_dialog(ui, &self.reasoning_state) {
