@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 mod capability;
 mod composer;
 mod context_panel;
+mod instructions;
 mod queue;
 mod queue_add;
 mod queue_get;
@@ -56,6 +57,10 @@ use composer::{
 use context_panel::{
     CONTEXT_BUSY, CONTEXT_READ_FAILED, ContextSnapshot, accepts_context_read,
     context_unavailable_text, parse_context_read,
+};
+use instructions::{
+    INSTRUCTIONS_BUSY, WorkspaceInstructionsView, accepts_instructions_read,
+    instructions_error_text, parse_instructions_read,
 };
 use queue::{
     QueueSnapshot, QueueStatus, accepts_queue_event, parse_queue_snapshot,
@@ -612,6 +617,11 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    ReadInstructions {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+    },
     ReadSkills {
         generation: u64,
         request_id: u64,
@@ -793,6 +803,12 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<ContextSnapshot, String>,
+    },
+    InstructionsRead {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<WorkspaceInstructionsView, String>,
     },
     Skills {
         generation: u64,
@@ -1650,6 +1666,13 @@ impl HarnessProcess {
             )
             .map_err(|error| context_unavailable_text(error.code).to_owned())?;
         parse_context_read(&response, thread_id)
+    }
+
+    fn read_instructions(&mut self) -> Result<WorkspaceInstructionsView, String> {
+        let response = self
+            .request_with_error("context/instructions/read", json!({}), REQUEST_TIMEOUT)
+            .map_err(|error| instructions_error_text(error.code).to_owned())?;
+        parse_instructions_read(&response)
     }
 
     fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
@@ -3715,6 +3738,27 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadInstructions {
+                generation: requested,
+                thread_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| instructions::INSTRUCTIONS_READ_FAILED.to_owned())
+                        .and_then(|child| child.read_instructions());
+                    let _ = events.send(UiEvent::InstructionsRead {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::UnwatchQueue { request_id } => {
                 if let Some(child) = process.as_mut() {
                     child.watch_queue(None, request_id);
@@ -4514,6 +4558,8 @@ fn render_context_panel(
     selected_thread: Option<&str>,
     state: &ContextState,
     refresh: &mut bool,
+    instructions_open: &mut bool,
+    refresh_instructions: &mut bool,
 ) {
     if selected_thread.is_none() {
         ui.text("选择一个会话后查看上下文预算");
@@ -4563,13 +4609,18 @@ fn render_context_panel(
                 ui.alert(message).danger().title("更新失败，显示上次读取");
             }
             ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
-                render_context_snapshot(ui, snapshot);
+                render_context_snapshot(ui, snapshot, instructions_open, refresh_instructions);
             });
         }
     }
 }
 
-fn render_context_snapshot(ui: &mut Ui<'_>, snapshot: &ContextSnapshot) {
+fn render_context_snapshot(
+    ui: &mut Ui<'_>,
+    snapshot: &ContextSnapshot,
+    instructions_open: &mut bool,
+    refresh_instructions: &mut bool,
+) {
     let source_label = match snapshot.request_source {
         "active" => "当前回合",
         "preview" => "预览",
@@ -4668,10 +4719,127 @@ fn render_context_snapshot(ui: &mut Ui<'_>, snapshot: &ContextSnapshot) {
             .bytes
             .map(|value| format!("{value} 字节"))
             .unwrap_or_else(|| format!("上限 {} 字节", instructions.limit_bytes));
+        ui.row().gap(8).items_center().children(|ui| {
+            ui.text(format!(
+                "工作区说明：{} · {status} · {bytes}",
+                instructions.path
+            ));
+            if ui
+                .button("查看工作区说明")
+                .aria_label("查看工作区说明")
+                .clicked()
+            {
+                *instructions_open = true;
+                *refresh_instructions = true;
+            }
+        });
+    }
+}
+
+fn render_instructions_dialog(
+    ui: &mut Ui<'_>,
+    state: &InstructionsState,
+    open: &mut bool,
+    reload: &mut bool,
+) {
+    if !*open {
+        return;
+    }
+    let mut closed = false;
+    let shown = ui
+        .dialog("instructions-read")
+        .title("查看工作区说明")
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .children(|ui| {
+                    ui.text("当前生效候选");
+                    let close_button = ui.button("关闭").aria_label("关闭工作区说明").response();
+                    ui.focus_on_open(&close_button);
+                    if close_button.clicked() {
+                        ui.close_dialog("instructions-read");
+                        closed = true;
+                    }
+                });
+            let loading = matches!(state, InstructionsState::Loading);
+            if ui
+                .button("重新读取")
+                .aria_label("重新读取工作区说明")
+                .loading(loading)
+                .clicked()
+                && !loading
+            {
+                *reload = true;
+            }
+            match state {
+                InstructionsState::Idle => {
+                    ui.text("读取工作区说明");
+                }
+                InstructionsState::Loading => {
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text("正在读取工作区说明…");
+                    });
+                }
+                InstructionsState::Failed(message) => {
+                    ui.alert(message).danger().title("读取工作区说明失败");
+                }
+                InstructionsState::Loaded { view, error } => {
+                    if let Some(message) = error {
+                        ui.alert(message).danger().title("更新失败，显示上次读取");
+                    }
+                    render_instructions_view(ui, view);
+                }
+            }
+        });
+    if (shown.is_none() && ui.dialog_dismissed("instructions-read")) || closed {
+        *open = false;
+    }
+}
+
+fn render_instructions_view(ui: &mut Ui<'_>, view: &WorkspaceInstructionsView) {
+    let status = match view.status {
+        "loaded" => "已加载",
+        "empty" => "空文件，未注入",
+        "too_large" => "超过上限，已忽略",
+        _ => "无法读取（需普通 UTF-8 文件且不是符号链接）",
+    };
+    ui.text(format!("状态：{status}"));
+    ui.text(format!("读取路径：{}", view.path));
+    if view.path != view.path_preferred {
         ui.text(format!(
-            "工作区说明：{} · {status} · {bytes}",
-            instructions.path
+            "首选路径：{}（当前仍从旧位置生效）",
+            view.path_preferred
         ));
+    }
+    let bytes = view
+        .bytes
+        .map(|value| format!("{value} 字节"))
+        .unwrap_or_else(|| "未知".to_owned());
+    ui.text(format!(
+        "文件大小：{bytes} · 上限 {} 字节",
+        view.limit_bytes
+    ));
+    ui.text(format!(
+        "内容摘要：{}",
+        if view.digest_present {
+            "已计算"
+        } else {
+            "无"
+        }
+    ));
+    if matches!(view.status, "loaded" | "empty") {
+        ui.separator();
+        ui.scroll().w_fill().max_h(360).children(|ui| {
+            if view.content.is_empty() {
+                ui.text("（无正文）");
+            } else {
+                ui.text(view.content.as_str()).selectable();
+            }
+        });
     }
 }
 
@@ -5104,6 +5272,16 @@ fn render_detail(
     }
 }
 
+enum InstructionsState {
+    Idle,
+    Loading,
+    Loaded {
+        view: WorkspaceInstructionsView,
+        error: Option<String>,
+    },
+    Failed(String),
+}
+
 struct NativeApp {
     state: ConnectionState,
     lists: ThreadLists,
@@ -5162,6 +5340,9 @@ struct NativeApp {
     capability_request_id: u64,
     context_state: ContextState,
     context_request_id: u64,
+    instructions_state: InstructionsState,
+    instructions_request_id: u64,
+    instructions_open: bool,
     worker: Option<JoinHandle<()>>,
     stream_drafts: HashMap<String, HashMap<String, StreamDraft>>,
     composer: ComposerState,
@@ -5270,6 +5451,9 @@ impl NativeApp {
             capability_request_id: 0,
             context_state: ContextState::Idle,
             context_request_id: 0,
+            instructions_state: InstructionsState::Idle,
+            instructions_request_id: 0,
+            instructions_open: false,
             worker: Some(worker),
             stream_drafts: HashMap::new(),
             composer: ComposerState::default(),
@@ -5309,6 +5493,7 @@ impl NativeApp {
         self.composer.client_user_message_id = None;
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
+        self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.selected_thread = None;
         self.detail = DetailState::Idle;
@@ -5354,6 +5539,7 @@ impl NativeApp {
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
+        self.reset_instructions();
         let request_id = self.request_id;
         let queue_request_id = self.queue_request_id;
         let approval_request_id = self.approval_request_id;
@@ -5444,6 +5630,12 @@ impl NativeApp {
         self.queue_retry_uncertain = false;
         self.queue_retry_message = None;
         self.queue_retry_client_id = None;
+    }
+
+    fn reset_instructions(&mut self) {
+        self.instructions_request_id = self.instructions_request_id.wrapping_add(1);
+        self.instructions_state = InstructionsState::Idle;
+        self.instructions_open = false;
     }
 
     fn close_queue_get(&mut self) -> Option<String> {
@@ -6560,6 +6752,35 @@ impl App for NativeApp {
                     }
                     self.approval_refresh = true;
                 }
+                UiEvent::InstructionsRead {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_instructions_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.instructions_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    let previous =
+                        std::mem::replace(&mut self.instructions_state, InstructionsState::Idle);
+                    self.instructions_state = match result {
+                        Ok(view) => InstructionsState::Loaded { view, error: None },
+                        Err(message) => match previous {
+                            InstructionsState::Loaded { view, .. } => InstructionsState::Loaded {
+                                view,
+                                error: Some(message),
+                            },
+                            _ => InstructionsState::Failed(message),
+                        },
+                    };
+                }
                 UiEvent::Skills {
                     generation,
                     request_id,
@@ -6738,6 +6959,8 @@ impl App for NativeApp {
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
+        let mut refresh_instructions = false;
+        let mut instructions_open = self.instructions_open;
         let mut refresh_skills = false;
         let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
@@ -6755,6 +6978,9 @@ impl App for NativeApp {
         }
         if self.queue_retry_target.is_none() && ui.is_dialog_open("queue-retry") {
             ui.close_dialog("queue-retry");
+        }
+        if !instructions_open && ui.is_dialog_open("instructions-read") {
+            ui.close_dialog("instructions-read");
         }
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -6970,6 +7196,8 @@ impl App for NativeApp {
                                 self.selected_thread.as_deref(),
                                 &self.context_state,
                                 &mut refresh_context,
+                                &mut instructions_open,
+                                &mut refresh_instructions,
                             ),
                             WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
                             WorkbenchView::Search => {
@@ -7494,6 +7722,16 @@ impl App for NativeApp {
                 self.queue_get_focus_pending = Some(closed_id);
             }
         }
+        render_instructions_dialog(
+            ui,
+            &self.instructions_state,
+            &mut instructions_open,
+            &mut refresh_instructions,
+        );
+        self.instructions_open = instructions_open;
+        if !self.instructions_open && !matches!(self.instructions_state, InstructionsState::Idle) {
+            self.reset_instructions();
+        }
         if let Some(archived) = switch_filter {
             if archived != self.lists.show_archived {
                 self.lists.show_archived = archived;
@@ -7806,6 +8044,40 @@ impl App for NativeApp {
                             },
                             _ => ContextState::Failed(CONTEXT_BUSY.to_owned()),
                         };
+                }
+            }
+        }
+        if refresh_instructions && self.selected_thread.is_some() {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.instructions_request_id = self.instructions_request_id.wrapping_add(1);
+                let request_id = self.instructions_request_id;
+                let previous =
+                    std::mem::replace(&mut self.instructions_state, InstructionsState::Loading);
+                self.instructions_state = match previous {
+                    InstructionsState::Loaded { view, .. } => {
+                        InstructionsState::Loaded { view, error: None }
+                    }
+                    _ => InstructionsState::Loading,
+                };
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadInstructions {
+                        generation: self.generation,
+                        thread_id,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.instructions_state = match std::mem::replace(
+                        &mut self.instructions_state,
+                        InstructionsState::Idle,
+                    ) {
+                        InstructionsState::Loaded { view, .. } => InstructionsState::Loaded {
+                            view,
+                            error: Some(INSTRUCTIONS_BUSY.to_owned()),
+                        },
+                        _ => InstructionsState::Failed(INSTRUCTIONS_BUSY.to_owned()),
+                    };
                 }
             }
         }
