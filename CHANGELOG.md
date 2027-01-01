@@ -1,3 +1,7 @@
+## 0.2.0-rc.1725 - 2027-01-01
+
+- 为 CPUI 原生队列增加投递前正文编辑（[Issue #5618](https://github.com/can4hou6joeng4/boss-harness/issues/5618)）：仅 `queued` 的后续消息可从队列面板发起编辑，先经 `queue/get` 读取完整正文再显示多行编辑器，避免把截断预览写回；正文按 Unicode 字符计非空且最多 100,000 个，保留队列项身份与元数据。`queue/update` 回执严格校验 `queueItem.id/kind/status/input`，固定错误文案不回显正文，绑定连接代际、线程、请求令牌与队列标识；仅成功或明确拒绝时刷新队列，超时、断连或畸形回执保持“结果未确认”并只允许手动刷新核对，不自动重试。更新原生预览文档与离线回归；不新增 RPC 方法，不包含 `queue/steer`、重试、Electron 入口切换或发布动作。候选号不代表已发布。
+
 ## 0.2.0-rc.1724 - 2027-01-01
 
 - 修复自动压缩摘要线路可用性误报（[Issue #5616](https://github.com/can4hou6joeng4/boss-harness/issues/5616)）：`context/read` 的 `summaryAvailable` 复用启动时已解析的模型目录，显式选择 OpenAI 且缺少端点或凭据时返回 `false`，有效配置仍返回 `true`；不构造 provider、不重复读取 Codex 配置，也不改变实际摘要失败错误码。补充离线契约回归；候选号不代表已发布。
