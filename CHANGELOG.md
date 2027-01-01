@@ -1,3 +1,7 @@
+## 0.2.0-rc.1742 - 2027-01-02
+
+- 为 CPUI 原生工作台增加只读摘要任务读取（[Issue #5652](https://github.com/can4hou6joeng4/boss-harness/issues/5652)）：新增「摘要任务」标签页，调用既有 `context/compact/read`，仅发送 `jobId`（`[A-Za-z0-9_-]{1,128}`），不启动、不取消摘要，不新增 RPC 方法或权限。`compaction_job.rs` 按 Electron `contextJob.ts` 口径整体校验回执：任务与会话标识匹配、截止回合与 64 位小写十六进制来源摘要（Debug 脱敏）、状态枚举 running/completed/failed/cancelled、可选 `kind` 仅允许 `branchSummary`（该类型明确提示不在核对范围）、触发原因 threshold/budget/overflow、受控文本按码点截断（code 120、message 4096、模型 200、档位 64）、非负安全整数计数、严格布尔 `requestRejected` 与最多 10000 条合法 `abandonedTurnIds`；任何字段不符整体拒绝。展示状态、触发原因、回合、摘要模型/线路/档位、模型请求数、字符进度、保留条目与估算 token、首条保留项、拒绝标记、被放弃回合数及失败码与说明。错误映射固定文案且不回显 RPC 正文：`COMPACTION_JOB_NOT_FOUND` 明确提示任务不存在或已过期；事件绑定连接代际、选中会话、请求编号与任务标识；切换会话、清空选择或断开时重置并丢弃迟到回执，不自动重试。新增离线单测；候选号不代表已发布。
+
 ## 0.2.0-rc.1741 - 2027-01-02
 
 - 为 CPUI 原生工作台增加只读任务核对面板（[Issue #5650](https://github.com/can4hou6joeng4/boss-harness/issues/5650)）：复用既有 `task/read`，仅发送 `threadId`、`kind`（`turn`/`queue`/`compaction`）与 `id`（`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`），核对回合、队列项与摘要任务的持久记录；不恢复、不重放、不取消任务，不新增 RPC 方法或权限。响应按 Electron `taskCheck.ts` 口径整体校验：locator 与请求及会话匹配、受控状态文本、归属与恢复策略枚举、严格布尔 `runtimeOwned`、可选阶段（名称/状态枚举、非负安全整数尝试与重启上限、可选受控恢复原因）、最多 256 条关联与可选 locator、可选截断标记，以及要求 `checkpointRelations: "durable"` 的历史窗口；任何字段不符整体拒绝。展示持久状态、归属、执行 owner、恢复策略、阶段、关联（最多展开 8 条并提示其余数量）、截断与历史窗口说明。错误映射固定文案且不回显 RPC 正文：`TASK_NOT_FOUND` 明确提示任务不在持久记录中；不自动重试。事件绑定连接代际、选中会话、请求编号、任务类型与标识；切换会话、清空选择或断开时重置并丢弃迟到回执。新增离线单测；候选号不代表已发布。
