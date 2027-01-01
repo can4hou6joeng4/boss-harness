@@ -31,6 +31,7 @@ mod thread_rename;
 mod thread_search;
 mod thread_start;
 mod turn;
+mod usage;
 
 mod approval;
 mod approval_desk;
@@ -120,6 +121,10 @@ use turn::{
     TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event_where, apply_turn_status,
     enqueue_turn_event, parse_turn_status_notification,
 };
+use usage::{
+    USAGE_BUSY, UsageAccumulator, UsageSnapshot, UsageView, accepts_usage_read, usage_display_text,
+    usage_error_text, usage_page_params,
+};
 
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -171,6 +176,7 @@ enum WorkbenchView {
     Queue,
     Capabilities,
     Context,
+    Usage,
     Skills,
     Search,
 }
@@ -451,6 +457,18 @@ enum ApprovalState {
 }
 
 #[derive(Clone, Debug)]
+enum UsageState {
+    Idle,
+    Loading,
+    Loaded {
+        snapshot: UsageSnapshot,
+        refreshing: bool,
+        error: Option<String>,
+    },
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
 enum ContextState {
     Idle,
     Loading,
@@ -615,6 +633,12 @@ enum WorkerCommand {
     ReadContext {
         generation: u64,
         thread_id: String,
+        request_id: u64,
+    },
+    ReadUsage {
+        generation: u64,
+        thread_id: String,
+        view: UsageView,
         request_id: u64,
     },
     ReadInstructions {
@@ -803,6 +827,13 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<ContextSnapshot, String>,
+    },
+    UsageRead {
+        generation: u64,
+        thread_id: String,
+        view: UsageView,
+        request_id: u64,
+        result: Result<UsageSnapshot, String>,
     },
     InstructionsRead {
         generation: u64,
@@ -1666,6 +1697,26 @@ impl HarnessProcess {
             )
             .map_err(|error| context_unavailable_text(error.code).to_owned())?;
         parse_context_read(&response, thread_id)
+    }
+
+    fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
+        let mut accumulator = UsageAccumulator::new(thread_id, view);
+        let mut cursor: Option<String> = None;
+        for _ in 0..usage::USAGE_MAX_PAGES {
+            let response = self
+                .request_with_error(
+                    usage::USAGE_PAGE_METHOD,
+                    usage_page_params(thread_id, view, cursor.as_deref()),
+                    REQUEST_TIMEOUT,
+                )
+                .map_err(|error| usage_error_text(error.code).to_owned())?;
+            cursor = accumulator.push_page(&response)?;
+            if cursor.is_none() {
+                return accumulator.finish(false);
+            }
+        }
+        let _ = cursor;
+        accumulator.finish(true)
     }
 
     fn read_instructions(&mut self) -> Result<WorkspaceInstructionsView, String> {
@@ -3738,6 +3789,29 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadUsage {
+                generation: requested,
+                thread_id,
+                view,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| usage_error_text(None).to_owned())
+                        .and_then(|child| child.read_usage(&thread_id, view));
+                    let _ = events.send(UiEvent::UsageRead {
+                        generation,
+                        thread_id,
+                        view,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadInstructions {
                 generation: requested,
                 thread_id,
@@ -4553,6 +4627,242 @@ fn render_search_panel(
     None
 }
 
+fn usage_tokens(value: Option<u64>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => "—".to_owned(),
+    }
+}
+
+fn render_usage_bucket(ui: &mut Ui<'_>, title: &str, bucket: &usage::UsageBucket) {
+    ui.text(format!(
+        "{title}：{} 次请求 · 输入 {} · 未缓存输入 {} · 输出 {} · 缓存读 {} · 缓存写 {} · 推理 {}",
+        bucket.requests,
+        bucket.prompt_tokens,
+        bucket.uncached_input_tokens,
+        bucket.output_tokens,
+        usage_tokens(bucket.cache_read_tokens),
+        usage_tokens(bucket.cache_write_tokens),
+        usage_tokens(bucket.reasoning_tokens),
+    ));
+    if bucket.unreported_requests > 0 {
+        ui.text(format!(
+            "provider 未上报用量 {} 次：这些请求没有 token 数据，不按 0 计入。",
+            bucket.unreported_requests
+        ));
+    }
+    if !bucket.unverified_reasons.is_empty() {
+        let reasons: Vec<String> = bucket
+            .unverified_reasons
+            .iter()
+            .map(|(reason, count)| format!("{} {count}", usage_display_text(reason)))
+            .collect();
+        ui.text(format!("未验证原因：{}", reasons.join(" · ")));
+    }
+}
+
+fn render_usage_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    view: UsageView,
+    state: &UsageState,
+    selected_view: &mut UsageView,
+    refresh: &mut bool,
+) {
+    let mut switched = false;
+    ui.row().gap(8).children(|ui| {
+        let log = ui.button("全部记录");
+        let log = if view == UsageView::Log {
+            log.primary()
+        } else {
+            log
+        };
+        if log.aria_label("查看全部记录用量").clicked() && view != UsageView::Log {
+            *selected_view = UsageView::Log;
+            switched = true;
+        }
+        let branch = ui.button("当前分支");
+        let branch = if view == UsageView::Branch {
+            branch.primary()
+        } else {
+            branch
+        };
+        if branch.aria_label("查看当前分支用量").clicked() && view != UsageView::Branch {
+            *selected_view = UsageView::Branch;
+            switched = true;
+        }
+    });
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后查看用量");
+        return;
+    }
+    if switched {
+        *refresh = true;
+    }
+    let refreshing = matches!(
+        state,
+        UsageState::Loaded {
+            refreshing: true,
+            ..
+        }
+    );
+    if ui
+        .button("刷新用量")
+        .aria_label("刷新会话用量")
+        .loading(refreshing)
+        .clicked()
+        && !refreshing
+    {
+        *refresh = true;
+    }
+    match state {
+        UsageState::Idle => {
+            ui.text("读取用量");
+        }
+        UsageState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取用量…");
+            });
+        }
+        UsageState::Failed(message) => {
+            ui.alert(message).danger().title("读取用量失败");
+            if ui.button("重试").aria_label("重试读取用量").clicked() {
+                *refresh = true;
+            }
+        }
+        UsageState::Loaded {
+            snapshot,
+            refreshing,
+            error,
+        } if snapshot.view != view => {
+            if error.is_none() {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在读取用量…");
+                });
+            } else if let Some(message) = error {
+                ui.alert(message).danger().title("读取用量失败");
+            }
+            let _ = refreshing;
+        }
+        UsageState::Loaded {
+            snapshot,
+            refreshing,
+            error,
+        } => {
+            if *refreshing {
+                ui.text("正在更新用量…");
+            }
+            if let Some(message) = error {
+                ui.alert(message).danger().title("更新失败，显示上次读取");
+            }
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                ui.text("费用：未计价");
+                render_usage_bucket(ui, "合计", &snapshot.totals);
+                render_usage_bucket(ui, "摘要任务", &snapshot.summary_tasks);
+                if let Some(cache) = &snapshot.cache_waste {
+                    ui.text(format!(
+                        "缓存未命中：{} 次 / {} token（仅统计超过 1024 token 的未命中）",
+                        cache.miss_count, cache.missed_tokens
+                    ));
+                    if let Some(compaction) = &cache.compaction {
+                        ui.text(format!(
+                            "其中压缩导致：{} 次 · 压缩前输入 {}（缓存读 {}）→ 压缩后输入 {}（缓存读 {}）",
+                            compaction.count,
+                            compaction.before_prompt_tokens,
+                            compaction.before_cache_read_tokens,
+                            compaction.after_prompt_tokens,
+                            compaction.after_cache_read_tokens
+                        ));
+                    }
+                } else if snapshot.view == UsageView::Branch {
+                    ui.text("缓存未命中只在“全部记录”视图统计；旧内核不返回该统计。");
+                }
+                if let Some(jobs) = &snapshot.summary_jobs {
+                    let suffix = if jobs.truncated {
+                        format!("，仅显示最近 {}", jobs.jobs.len())
+                    } else {
+                        String::new()
+                    };
+                    ui.heading(format!("摘要任务明细：共 {}{}", jobs.count, suffix));
+                    for job in &jobs.jobs {
+                        let kind = match job.kind {
+                            Some("compaction") => "压缩",
+                            Some("branchSummary") => "分支摘要",
+                            _ => "摘要任务",
+                        };
+                        let state = if job.active { " · 进行中" } else { "" };
+                        ui.text(format!(
+                            "{kind} {}{state}：{} 次请求 · 输入 {} · 输出 {} · 缓存读 {}",
+                            usage_display_text(&job.job_id),
+                            job.bucket.requests,
+                            job.bucket.prompt_tokens,
+                            job.bucket.output_tokens,
+                            usage_tokens(job.bucket.cache_read_tokens)
+                        ));
+                    }
+                }
+                let count_note = if snapshot.truncated {
+                    format!(
+                        "，仅显示前 {} 个",
+                        snapshot.turns.len()
+                    )
+                } else {
+                    String::new()
+                };
+                ui.heading(format!(
+                    "每回合用量：{} 个回合有记录{}",
+                    snapshot.turn_count, count_note
+                ));
+                if !snapshot.turns.is_empty() {
+                    ui.list(snapshot.turns.len())
+                    .row_key(|row| snapshot.turns[row].turn_id.clone())
+                    .show(|ui, row| {
+                        let turn = &snapshot.turns[row];
+                        let models = if turn.models.is_empty() {
+                            "未知模型".to_owned()
+                        } else {
+                            turn.models
+                                .iter()
+                                .map(|model| usage_display_text(model))
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        };
+                        let status = match turn.status {
+                            Some("running") => " · 进行中",
+                            Some("interrupted") => " · 已中断",
+                            Some("blocked") => " · 已阻止",
+                            Some("error") => " · 失败",
+                            _ => "",
+                        };
+                        ui.text(format!(
+                            "{} · {models}{status}",
+                            usage_display_text(&turn.turn_id)
+                        ));
+                        ui.text(format!(
+                            "请求 {} · 输入 {} · 未缓存 {} · 输出 {} · 缓存读 {} · 缓存写 {} · 推理 {}",
+                            turn.bucket.requests,
+                            turn.bucket.prompt_tokens,
+                            turn.bucket.uncached_input_tokens,
+                            turn.bucket.output_tokens,
+                            usage_tokens(turn.bucket.cache_read_tokens),
+                            usage_tokens(turn.bucket.cache_write_tokens),
+                            usage_tokens(turn.bucket.reasoning_tokens)
+                        ));
+                        if turn.bucket.unreported_requests > 0 {
+                            ui.text(format!(
+                                "provider 未上报用量 {} 次",
+                                turn.bucket.unreported_requests
+                            ));
+                        }
+                    });
+                }
+            });
+        }
+    }
+}
+
 fn render_context_panel(
     ui: &mut Ui<'_>,
     selected_thread: Option<&str>,
@@ -5340,6 +5650,9 @@ struct NativeApp {
     capability_request_id: u64,
     context_state: ContextState,
     context_request_id: u64,
+    usage_view: UsageView,
+    usage_state: UsageState,
+    usage_request_id: u64,
     instructions_state: InstructionsState,
     instructions_request_id: u64,
     instructions_open: bool,
@@ -5451,6 +5764,9 @@ impl NativeApp {
             capability_request_id: 0,
             context_state: ContextState::Idle,
             context_request_id: 0,
+            usage_view: UsageView::Log,
+            usage_state: UsageState::Idle,
+            usage_request_id: 0,
             instructions_state: InstructionsState::Idle,
             instructions_request_id: 0,
             instructions_open: false,
@@ -5479,6 +5795,11 @@ impl NativeApp {
         }
     }
 
+    fn reset_usage(&mut self) {
+        self.usage_request_id = self.usage_request_id.wrapping_add(1);
+        self.usage_state = UsageState::Idle;
+    }
+
     fn clear_selection(&mut self) {
         self.request_id = self.request_id.wrapping_add(1);
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
@@ -5493,6 +5814,7 @@ impl NativeApp {
         self.composer.client_user_message_id = None;
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
+        self.reset_usage();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.selected_thread = None;
@@ -5502,6 +5824,7 @@ impl NativeApp {
         self.approval_refresh = false;
         self.capability_state = CapabilityState::Idle;
         self.context_state = ContextState::Idle;
+        self.usage_state = UsageState::Idle;
         self.stream_drafts.clear();
         self.notice_book.clear();
         self.approval_desk.clear();
@@ -5539,6 +5862,7 @@ impl NativeApp {
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.context_request_id = self.context_request_id.wrapping_add(1);
         self.context_state = ContextState::Idle;
+        self.reset_usage();
         self.reset_instructions();
         let request_id = self.request_id;
         let queue_request_id = self.queue_request_id;
@@ -6807,6 +7131,42 @@ impl App for NativeApp {
                         std::mem::replace(&mut self.capability_state, CapabilityState::Idle);
                     self.capability_state = apply_capability_read(previous, config, tools);
                 }
+                UiEvent::UsageRead {
+                    generation,
+                    thread_id,
+                    view,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_usage_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.usage_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        view,
+                        self.usage_view,
+                    ) {
+                        continue;
+                    }
+                    let previous = std::mem::replace(&mut self.usage_state, UsageState::Idle);
+                    self.usage_state = match result {
+                        Ok(snapshot) => UsageState::Loaded {
+                            snapshot,
+                            refreshing: false,
+                            error: None,
+                        },
+                        Err(message) => match previous {
+                            UsageState::Loaded { snapshot, .. } => UsageState::Loaded {
+                                snapshot,
+                                refreshing: false,
+                                error: Some(message),
+                            },
+                            _ => UsageState::Failed(message),
+                        },
+                    };
+                }
                 UiEvent::ContextRead {
                     generation,
                     thread_id,
@@ -6959,6 +7319,7 @@ impl App for NativeApp {
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
+        let mut refresh_usage = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
         let mut refresh_skills = false;
@@ -7066,6 +7427,7 @@ impl App for NativeApp {
                             (WorkbenchView::Queue, "待处理队列"),
                             (WorkbenchView::Capabilities, "运行能力"),
                             (WorkbenchView::Context, "上下文预算"),
+                            (WorkbenchView::Usage, "用量"),
                             (WorkbenchView::Skills, "技能目录"),
                             (WorkbenchView::Search, "会话搜索"),
                         ];
@@ -7198,6 +7560,14 @@ impl App for NativeApp {
                                 &mut refresh_context,
                                 &mut instructions_open,
                                 &mut refresh_instructions,
+                            ),
+                            WorkbenchView::Usage => render_usage_panel(
+                                ui,
+                                self.selected_thread.as_deref(),
+                                self.usage_view,
+                                &self.usage_state,
+                                &mut self.usage_view,
+                                &mut refresh_usage,
                             ),
                             WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
                             WorkbenchView::Search => {
@@ -7929,6 +8299,51 @@ impl App for NativeApp {
             && matches!(self.context_state, ContextState::Idle)
         {
             refresh_context = true;
+        }
+        if matches!(self.view, WorkbenchView::Usage)
+            && matches!(self.state, ConnectionState::Ready)
+            && self.selected_thread.is_some()
+            && matches!(self.usage_state, UsageState::Idle)
+        {
+            refresh_usage = true;
+        }
+        if refresh_usage && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.usage_request_id = self.usage_request_id.wrapping_add(1);
+                let request_id = self.usage_request_id;
+                let view = self.usage_view;
+                let previous = std::mem::replace(&mut self.usage_state, UsageState::Loading);
+                self.usage_state = match previous {
+                    UsageState::Loaded {
+                        snapshot, error, ..
+                    } => UsageState::Loaded {
+                        snapshot,
+                        refreshing: true,
+                        error,
+                    },
+                    _ => UsageState::Loading,
+                };
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadUsage {
+                        generation: self.generation,
+                        thread_id,
+                        view,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.usage_state =
+                        match std::mem::replace(&mut self.usage_state, UsageState::Idle) {
+                            UsageState::Loaded { snapshot, .. } => UsageState::Loaded {
+                                snapshot,
+                                refreshing: false,
+                                error: Some(USAGE_BUSY.to_owned()),
+                            },
+                            _ => UsageState::Failed(USAGE_BUSY.to_owned()),
+                        };
+                }
+            }
         }
         if let Some(thread_id) = selected {
             self.select_thread(thread_id);
