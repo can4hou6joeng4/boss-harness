@@ -18,6 +18,7 @@ mod composer;
 mod composer_skills;
 mod context_panel;
 mod instructions;
+mod instructions_write;
 mod queue;
 mod queue_add;
 mod queue_get;
@@ -70,6 +71,12 @@ use context_panel::{
 use instructions::{
     INSTRUCTIONS_BUSY, WorkspaceInstructionsView, accepts_instructions_read,
     instructions_error_text, parse_instructions_read,
+};
+use instructions_write::{
+    INSTRUCTIONS_WRITE_UNCONFIRMED, InstructionsWriteReceipt, MAX_INSTRUCTIONS_BYTES,
+    accepts_instructions_write, instructions_can_save, instructions_content_bytes_ok,
+    instructions_editable, instructions_write_error_text, instructions_write_params,
+    instructions_write_should_refresh, parse_instructions_write_response,
 };
 use queue::{
     QueueSnapshot, QueueStatus, accepts_queue_event, parse_queue_snapshot,
@@ -658,6 +665,13 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    WriteInstructions {
+        generation: u64,
+        thread_id: String,
+        content: String,
+        expected_digest: Option<String>,
+        request_id: u64,
+    },
     ReadSkills {
         generation: u64,
         request_id: u64,
@@ -870,6 +884,12 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<WorkspaceInstructionsView, String>,
+    },
+    InstructionsWritten {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<InstructionsWriteReceipt, RpcError>,
     },
     Skills {
         generation: u64,
@@ -1800,6 +1820,19 @@ impl HarnessProcess {
             .request_with_error("context/instructions/read", json!({}), REQUEST_TIMEOUT)
             .map_err(|error| instructions_error_text(error.code).to_owned())?;
         parse_instructions_read(&response)
+    }
+
+    fn write_instructions(
+        &mut self,
+        content: &str,
+        expected_digest: Option<&str>,
+    ) -> Result<InstructionsWriteReceipt, RpcError> {
+        let response = self.request_with_error(
+            "context/instructions/write",
+            instructions_write_params(content, expected_digest),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_instructions_write_response(&response, content)
     }
 
     fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
@@ -4019,6 +4052,31 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::WriteInstructions {
+                generation: requested,
+                thread_id,
+                content,
+                expected_digest,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主已关闭"))
+                        .and_then(|child| {
+                            child.write_instructions(&content, expected_digest.as_deref())
+                        });
+                    let _ = events.send(UiEvent::InstructionsWritten {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::UnwatchQueue { request_id } => {
                 if let Some(child) = process.as_mut() {
                     child.watch_queue(None, request_id);
@@ -5327,6 +5385,7 @@ fn render_instructions_dialog(
     state: &InstructionsState,
     open: &mut bool,
     reload: &mut bool,
+    edit_requested: &mut bool,
 ) {
     if !*open {
         return;
@@ -5378,12 +5437,126 @@ fn render_instructions_dialog(
                         ui.alert(message).danger().title("更新失败，显示上次读取");
                     }
                     render_instructions_view(ui, view);
+                    if instructions_editable(view)
+                        && ui
+                            .button("编辑工作区说明")
+                            .aria_label("编辑工作区说明")
+                            .clicked()
+                    {
+                        *edit_requested = true;
+                    }
                 }
             }
         });
     if (shown.is_none() && ui.dialog_dismissed("instructions-read")) || closed {
         *open = false;
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstructionsEditAction {
+    None,
+    Close,
+    Save,
+    Reload,
+}
+
+fn render_instructions_edit_dialog(
+    ui: &mut Ui<'_>,
+    open: &mut bool,
+    view: Option<&WorkspaceInstructionsView>,
+    input: &mut String,
+    busy: bool,
+    uncertain: bool,
+    message: Option<&str>,
+    reload: &mut bool,
+) -> InstructionsEditAction {
+    if !*open {
+        if ui.is_dialog_open("instructions-edit") {
+            ui.close_dialog("instructions-edit");
+        }
+        return InstructionsEditAction::None;
+    }
+    let mut action = InstructionsEditAction::None;
+    let eligible = view.is_some_and(instructions_editable);
+    let bytes = input.len();
+    let over_limit = !instructions_content_bytes_ok(input);
+    let can_save = view.is_some_and(|view| instructions_can_save(view, input));
+    let shown = ui
+        .dialog("instructions-edit")
+        .title("编辑工作区说明")
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .children(|ui| {
+                    ui.text("保存前会核对当前文件摘要");
+                    let close_button = ui
+                        .button("关闭")
+                        .aria_label("关闭编辑工作区说明")
+                        .disabled(busy)
+                        .response();
+                    ui.focus_on_open(&close_button);
+                    if close_button.clicked() && !busy {
+                        ui.close_dialog("instructions-edit");
+                        action = InstructionsEditAction::Close;
+                    }
+                });
+            if uncertain {
+                ui.text("保存结果需要核对工作区说明的当前内容。");
+            } else if eligible {
+                ui.text_input(input)
+                    .placeholder("输入工作区说明正文")
+                    .multiline(12)
+                    .w_fill();
+                ui.text(format!("{bytes} / {MAX_INSTRUCTIONS_BYTES} 字节"));
+            } else {
+                ui.alert("当前文件无法安全编辑，请先重新读取工作区说明。")
+                    .danger();
+            }
+            if over_limit && !uncertain {
+                ui.alert("工作区说明超过 8192 字节上限，无法保存。")
+                    .danger();
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                if uncertain {
+                    if ui
+                        .button("刷新核对")
+                        .aria_label("刷新核对工作区说明")
+                        .disabled(busy)
+                        .clicked()
+                        && !busy
+                    {
+                        *reload = true;
+                        action = InstructionsEditAction::Reload;
+                    }
+                } else if ui
+                    .button("保存")
+                    .aria_label("保存工作区说明")
+                    .disabled(busy || !can_save)
+                    .loading(busy)
+                    .clicked()
+                    && !busy
+                    && can_save
+                {
+                    action = InstructionsEditAction::Save;
+                }
+            });
+        });
+    if (shown.is_none() && ui.dialog_dismissed("instructions-edit"))
+        || action == InstructionsEditAction::Close
+    {
+        if !busy {
+            *open = false;
+            action = InstructionsEditAction::Close;
+        }
+    }
+    action
 }
 
 fn render_instructions_view(ui: &mut Ui<'_>, view: &WorkspaceInstructionsView) {
@@ -5411,7 +5584,7 @@ fn render_instructions_view(ui: &mut Ui<'_>, view: &WorkspaceInstructionsView) {
     ));
     ui.text(format!(
         "内容摘要：{}",
-        if view.digest_present {
+        if view.digest.is_some() {
             "已计算"
         } else {
             "无"
@@ -5984,6 +6157,13 @@ struct NativeApp {
     instructions_state: InstructionsState,
     instructions_request_id: u64,
     instructions_open: bool,
+    instructions_edit_open: bool,
+    instructions_edit_input: String,
+    instructions_write_busy: bool,
+    instructions_write_uncertain: bool,
+    instructions_write_message: Option<String>,
+    instructions_write_request_id: u64,
+    instructions_refresh_pending: bool,
     worker: Option<JoinHandle<()>>,
     stream_drafts: HashMap<String, HashMap<String, StreamDraft>>,
     composer: ComposerState,
@@ -6104,6 +6284,13 @@ impl NativeApp {
             instructions_state: InstructionsState::Idle,
             instructions_request_id: 0,
             instructions_open: false,
+            instructions_edit_open: false,
+            instructions_edit_input: String::new(),
+            instructions_write_busy: false,
+            instructions_write_uncertain: false,
+            instructions_write_message: None,
+            instructions_write_request_id: 0,
+            instructions_refresh_pending: false,
             worker: Some(worker),
             stream_drafts: HashMap::new(),
             composer: ComposerState::default(),
@@ -6300,8 +6487,15 @@ impl NativeApp {
 
     fn reset_instructions(&mut self) {
         self.instructions_request_id = self.instructions_request_id.wrapping_add(1);
+        self.instructions_write_request_id = self.instructions_write_request_id.wrapping_add(1);
         self.instructions_state = InstructionsState::Idle;
         self.instructions_open = false;
+        self.instructions_edit_open = false;
+        self.instructions_edit_input.clear();
+        self.instructions_write_busy = false;
+        self.instructions_write_uncertain = false;
+        self.instructions_write_message = None;
+        self.instructions_refresh_pending = false;
     }
 
     fn request_skills_refresh(&mut self) {
@@ -7603,7 +7797,14 @@ impl App for NativeApp {
                     let previous =
                         std::mem::replace(&mut self.instructions_state, InstructionsState::Idle);
                     self.instructions_state = match result {
-                        Ok(view) => InstructionsState::Loaded { view, error: None },
+                        Ok(view) => {
+                            if self.instructions_write_uncertain && !self.instructions_write_busy {
+                                self.instructions_write_uncertain = false;
+                                self.instructions_write_message = None;
+                                self.instructions_edit_input = view.content.clone();
+                            }
+                            InstructionsState::Loaded { view, error: None }
+                        }
                         Err(message) => match previous {
                             InstructionsState::Loaded { view, .. } => InstructionsState::Loaded {
                                 view,
@@ -7612,6 +7813,44 @@ impl App for NativeApp {
                             _ => InstructionsState::Failed(message),
                         },
                     };
+                }
+                UiEvent::InstructionsWritten {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_instructions_write(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.instructions_write_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.instructions_write_busy = false;
+                    match result {
+                        Ok(_receipt) => {
+                            self.instructions_edit_open = false;
+                            self.instructions_edit_input.clear();
+                            self.instructions_write_uncertain = false;
+                            self.instructions_write_message = None;
+                            self.instructions_refresh_pending = true;
+                        }
+                        Err(error) => {
+                            let message = instructions_write_error_text(&error).to_owned();
+                            if instructions_write_should_refresh(&Err(error)) {
+                                self.instructions_write_message = Some(message);
+                                self.instructions_refresh_pending = true;
+                            } else {
+                                self.instructions_edit_input.clear();
+                                self.instructions_write_uncertain = true;
+                                self.instructions_write_message = Some(message);
+                            }
+                        }
+                    }
                 }
                 UiEvent::Skills {
                     generation,
@@ -7924,6 +8163,9 @@ impl App for NativeApp {
         let mut refresh_usage = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
+        let mut instructions_edit_open = self.instructions_edit_open;
+        let mut instructions_edit_requested = false;
+        let mut instructions_reload = false;
         let mut skills_action = skills::PanelAction::None;
         let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
@@ -7949,6 +8191,12 @@ impl App for NativeApp {
         }
         if !instructions_open && ui.is_dialog_open("instructions-read") {
             ui.close_dialog("instructions-read");
+        }
+        if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
+            && ui.is_dialog_open("instructions-edit")
+        {
+            ui.close_dialog("instructions-edit");
+            instructions_edit_open = false;
         }
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -8709,10 +8957,89 @@ impl App for NativeApp {
             &self.instructions_state,
             &mut instructions_open,
             &mut refresh_instructions,
+            &mut instructions_edit_requested,
         );
         self.instructions_open = instructions_open;
         if !self.instructions_open && !matches!(self.instructions_state, InstructionsState::Idle) {
             self.reset_instructions();
+        }
+        if instructions_edit_requested && !self.instructions_write_busy {
+            if let InstructionsState::Loaded { view, .. } = &self.instructions_state {
+                if instructions_editable(view) {
+                    self.instructions_edit_input = view.content.clone();
+                    self.instructions_edit_open = true;
+                    self.instructions_write_uncertain = false;
+                    self.instructions_write_message = None;
+                    instructions_edit_open = true;
+                }
+            }
+        }
+        let loaded_view = match &self.instructions_state {
+            InstructionsState::Loaded { view, .. } => Some(view),
+            _ => None,
+        };
+        let edit_action = render_instructions_edit_dialog(
+            ui,
+            &mut instructions_edit_open,
+            loaded_view,
+            &mut self.instructions_edit_input,
+            self.instructions_write_busy,
+            self.instructions_write_uncertain,
+            self.instructions_write_message.as_deref(),
+            &mut instructions_reload,
+        );
+        self.instructions_edit_open = instructions_edit_open;
+        match edit_action {
+            InstructionsEditAction::None => {}
+            InstructionsEditAction::Close => {
+                if !self.instructions_write_busy {
+                    self.instructions_edit_open = false;
+                    self.instructions_edit_input.clear();
+                    self.instructions_write_uncertain = false;
+                    self.instructions_write_message = None;
+                    self.instructions_write_request_id =
+                        self.instructions_write_request_id.wrapping_add(1);
+                }
+            }
+            InstructionsEditAction::Reload => {
+                if self.selected_thread.is_some() {
+                    refresh_instructions = true;
+                    self.instructions_write_message = None;
+                }
+            }
+            InstructionsEditAction::Save => {
+                if let (Some(view), Some(thread_id)) =
+                    (loaded_view.cloned(), self.selected_thread.clone())
+                {
+                    if !self.instructions_write_busy
+                        && !self.instructions_write_uncertain
+                        && instructions_can_save(&view, &self.instructions_edit_input)
+                    {
+                        self.instructions_write_request_id =
+                            self.instructions_write_request_id.wrapping_add(1);
+                        let request_id = self.instructions_write_request_id;
+                        self.instructions_write_busy = true;
+                        self.instructions_write_message = None;
+                        let content = self.instructions_edit_input.clone();
+                        let expected_digest = view.digest.clone();
+                        if self
+                            .commands
+                            .try_send(WorkerCommand::WriteInstructions {
+                                generation: self.generation,
+                                thread_id,
+                                content,
+                                expected_digest,
+                                request_id,
+                            })
+                            .is_err()
+                        {
+                            self.instructions_write_busy = false;
+                            self.instructions_write_message =
+                                Some("保存请求未发送，请稍后重试".to_owned());
+                        }
+                    }
+                }
+            }
         }
         if let Some(archived) = switch_filter {
             if archived != self.lists.show_archived {
@@ -9113,6 +9440,11 @@ impl App for NativeApp {
                         };
                 }
             }
+        }
+        if self.instructions_refresh_pending && self.selected_thread.is_some() {
+            self.instructions_refresh_pending = false;
+            refresh_instructions = true;
+            refresh_context = true;
         }
         if refresh_instructions && self.selected_thread.is_some() {
             if let Some(thread_id) = self.selected_thread.clone() {

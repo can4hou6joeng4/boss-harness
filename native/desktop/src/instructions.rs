@@ -17,7 +17,7 @@ pub(super) struct WorkspaceInstructionsView {
     pub(super) status: &'static str,
     pub(super) bytes: Option<u64>,
     pub(super) limit_bytes: u64,
-    pub(super) digest_present: bool,
+    pub(super) digest: Option<String>,
 }
 
 impl std::fmt::Debug for WorkspaceInstructionsView {
@@ -30,7 +30,7 @@ impl std::fmt::Debug for WorkspaceInstructionsView {
             .field("status", &self.status)
             .field("bytes", &self.bytes)
             .field("limit_bytes", &self.limit_bytes)
-            .field("digest_present", &self.digest_present)
+            .field("digest", &self.digest.as_ref().map(|_| "[redacted]"))
             .finish()
     }
 }
@@ -156,7 +156,7 @@ pub(super) fn parse_instructions_read(
         status,
         bytes,
         limit_bytes,
-        digest_present: digest.is_string(),
+        digest: digest.as_str().map(str::to_owned),
     })
 }
 
@@ -203,11 +203,12 @@ mod tests {
         assert_eq!(view.status, "loaded");
         assert_eq!(view.bytes, Some(42));
         assert_eq!(view.limit_bytes, 8192);
-        assert!(view.digest_present);
+        assert_eq!(view.digest.as_deref(), Some("a".repeat(64).as_str()));
         assert!(view.content.contains("private instruction body"));
         let debug = format!("{view:?}");
         assert!(!debug.contains("private instruction body"));
         assert!(debug.contains("[redacted]"));
+        assert!(!debug.contains(&"a".repeat(64)));
     }
 
     #[test]
