@@ -19,6 +19,7 @@ mod queue;
 mod queue_add;
 mod queue_get;
 mod queue_remove;
+mod queue_update;
 mod skills;
 mod stream;
 mod thread_archive;
@@ -66,6 +67,11 @@ use queue_remove::{
     parse_queue_remove_response, queue_focus_after_removal, queue_item_removable,
     queue_remove_error_text, queue_remove_params, queue_remove_should_refresh,
     queue_remove_target_for, removable_queue_order,
+};
+use queue_update::{
+    MAX_QUEUE_INPUT_CHARS, QueueUpdateReceipt, QueueUpdateTarget, accepts_queue_update,
+    parse_queue_update_response, queue_update_error_text, queue_update_params,
+    queue_update_should_refresh, queue_update_target_for,
 };
 use stream::{StreamDelta, StreamState};
 use thread_archive::{
@@ -515,6 +521,17 @@ enum WorkerCommand {
         client_user_message_id: String,
         request_id: u64,
     },
+    GetQueueForUpdate {
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+    },
+    UpdateQueue {
+        thread_id: String,
+        queue_id: String,
+        input: String,
+        request_id: u64,
+    },
     ReadApprovals {
         thread_id: String,
         request_id: u64,
@@ -636,6 +653,20 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<QueueAddition, RpcError>,
+    },
+    QueueUpdated {
+        generation: u64,
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+        result: Result<QueueUpdateReceipt, RpcError>,
+    },
+    QueueUpdateBodyLoaded {
+        generation: u64,
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+        result: Result<QueueItemDetail, RpcError>,
     },
     Approvals {
         generation: u64,
@@ -1394,6 +1425,20 @@ impl HarnessProcess {
             REQUEST_TIMEOUT,
         )?;
         parse_queue_add_response(&response, input, client_user_message_id)
+    }
+
+    fn update_queue(
+        &mut self,
+        thread_id: &str,
+        queue_id: &str,
+        input: &str,
+    ) -> Result<QueueUpdateReceipt, RpcError> {
+        let response = self.request_with_error(
+            "queue/update",
+            queue_update_params(thread_id, queue_id, input),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_update_response(&response, queue_id, input)
     }
 
     fn read_approvals(&mut self, thread_id: &str) -> Result<ApprovalList, String> {
@@ -3183,6 +3228,64 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::GetQueueForUpdate {
+                thread_id,
+                queue_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.get_queue(&thread_id, &queue_id);
+                    let _ = events.send(UiEvent::QueueUpdateBodyLoaded {
+                        generation,
+                        thread_id,
+                        queue_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::UpdateQueue {
+                thread_id,
+                queue_id,
+                input,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.update_queue(&thread_id, &queue_id, &input);
+                    if queue_update_should_refresh(&result)
+                        && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
+                    {
+                        child.queue_refresh_pending = true;
+                    }
+                    let _ = events.send(UiEvent::QueueUpdated {
+                        generation,
+                        thread_id,
+                        queue_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadApprovals {
                 thread_id,
                 request_id,
@@ -3371,6 +3474,8 @@ fn render_queue_panel(
     refresh: &mut bool,
     start_remove: &mut Option<QueueRemoveTarget>,
     start_get: &mut Option<QueueGetTarget>,
+    start_update: &mut Option<QueueUpdateTarget>,
+    update_busy: bool,
 ) {
     if let Some(message) = panel_message {
         ui.alert(message).danger().title("撤回队列消息");
@@ -3450,6 +3555,18 @@ fn render_queue_panel(
                                     *start_get = queue_get_target_for(snapshot, &item.id);
                                 }
                                 view_buttons.push((item.id.clone(), response));
+                            }
+                            if item.kind == queue::QueueKind::FollowUp
+                                && item.status == QueueStatus::Queued
+                            {
+                                let response = ui
+                                    .button("编辑")
+                                    .aria_label(format!("编辑排队消息 {}", item.id))
+                                    .disabled(update_busy)
+                                    .response();
+                                if response.clicked() && !update_busy {
+                                    *start_update = queue_update_target_for(snapshot, &item.id);
+                                }
                             }
                             if queue_item_removable(item.status) {
                                 let response = ui
@@ -3564,6 +3681,102 @@ fn render_queue_remove_dialog(
         Some(true)
     } else {
         None
+    }
+}
+
+enum QueueUpdateAction {
+    Cancel,
+    Save,
+    Reload,
+}
+
+fn render_queue_update_dialog(
+    ui: &mut Ui<'_>,
+    target: &QueueUpdateTarget,
+    input: &mut String,
+    busy: bool,
+    loading: bool,
+    uncertain: bool,
+    message: Option<&str>,
+    live_status: Option<QueueStatus>,
+) -> Option<QueueUpdateAction> {
+    let mut action = None;
+    let eligible = live_status == Some(QueueStatus::Queued);
+    let chars = input.chars().count();
+    let shown = ui
+        .dialog("queue-update")
+        .title("编辑排队消息")
+        .children(|ui| {
+            ui.text(format!("队列消息 {}", target.id));
+            if loading {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在读取完整正文…");
+                });
+            } else if uncertain {
+                ui.text("编辑结果需要核对队列中的当前正文。");
+            } else {
+                ui.text_input(input)
+                    .placeholder("输入要投递的正文")
+                    .multiline(6)
+                    .w_fill();
+                ui.text(format!("{chars} / {MAX_QUEUE_INPUT_CHARS}"));
+            }
+            if !eligible {
+                ui.alert("这条消息已不在排队状态，不能编辑。请刷新队列核对状态。")
+                    .danger();
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                let cancel_button = ui.button("取消").disabled(busy || loading).response();
+                ui.focus_on_open(&cancel_button);
+                if cancel_button.clicked() && !busy && !loading {
+                    ui.close_dialog("queue-update");
+                    action = Some(QueueUpdateAction::Cancel);
+                }
+                if uncertain {
+                    if ui
+                        .button("刷新核对")
+                        .loading(loading)
+                        .disabled(loading || busy)
+                        .clicked()
+                    {
+                        action = Some(QueueUpdateAction::Reload);
+                    }
+                } else {
+                    let save_button = ui
+                        .button(if busy {
+                            "正在保存…"
+                        } else {
+                            "保存修改"
+                        })
+                        .primary()
+                        .loading(busy)
+                        .disabled(
+                            busy || loading
+                                || !eligible
+                                || input.trim().is_empty()
+                                || chars > MAX_QUEUE_INPUT_CHARS,
+                        )
+                        .response();
+                    if save_button.clicked()
+                        && !busy
+                        && !loading
+                        && eligible
+                        && !input.trim().is_empty()
+                        && chars <= MAX_QUEUE_INPUT_CHARS
+                    {
+                        action = Some(QueueUpdateAction::Save);
+                    }
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("queue-update") && !busy && !loading {
+        Some(QueueUpdateAction::Cancel)
+    } else {
+        action
     }
 }
 
@@ -4172,6 +4385,13 @@ struct NativeApp {
     queue_get_error: Option<String>,
     queue_get_request_id: u64,
     queue_get_focus_pending: Option<String>,
+    queue_update_target: Option<QueueUpdateTarget>,
+    queue_update_input: String,
+    queue_update_busy: bool,
+    queue_update_loading: bool,
+    queue_update_uncertain: bool,
+    queue_update_message: Option<String>,
+    queue_update_request_id: u64,
     queue_add_request_id: u64,
     capability_state: CapabilityState,
     capability_request_id: u64,
@@ -4256,6 +4476,13 @@ impl NativeApp {
             queue_get_error: None,
             queue_get_request_id: 0,
             queue_get_focus_pending: None,
+            queue_update_target: None,
+            queue_update_input: String::new(),
+            queue_update_busy: false,
+            queue_update_loading: false,
+            queue_update_uncertain: false,
+            queue_update_message: None,
+            queue_update_request_id: 0,
             queue_add_request_id: 0,
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
@@ -4289,6 +4516,7 @@ impl NativeApp {
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
         self.reset_queue_remove();
         self.reset_queue_get();
+        self.reset_queue_update();
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
@@ -4328,6 +4556,7 @@ impl NativeApp {
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
         self.reset_queue_remove();
         self.reset_queue_get();
+        self.reset_queue_update();
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
@@ -4392,6 +4621,16 @@ impl NativeApp {
         self.queue_get_busy = false;
         self.queue_get_error = None;
         self.queue_get_focus_pending = None;
+    }
+
+    fn reset_queue_update(&mut self) {
+        self.queue_update_request_id = self.queue_update_request_id.wrapping_add(1);
+        self.queue_update_target = None;
+        self.queue_update_input.clear();
+        self.queue_update_busy = false;
+        self.queue_update_loading = false;
+        self.queue_update_uncertain = false;
+        self.queue_update_message = None;
     }
 
     fn close_queue_get(&mut self) -> Option<String> {
@@ -4952,6 +5191,20 @@ impl App for NativeApp {
                                 let _ = self.close_queue_get();
                                 self.queue_get_focus_pending = Some(closed_id);
                             }
+                            let stale_update_target =
+                                self.queue_update_target.as_ref().is_some_and(|target| {
+                                    !snapshot.items.iter().any(|item| {
+                                        item.id == target.id
+                                            && item.kind == queue::QueueKind::FollowUp
+                                            && item.status == QueueStatus::Queued
+                                    })
+                                });
+                            if stale_update_target
+                                && !self.queue_update_busy
+                                && !self.queue_update_loading
+                            {
+                                self.reset_queue_update();
+                            }
                             QueueState::Loaded {
                                 snapshot,
                                 refreshing: false,
@@ -5005,6 +5258,98 @@ impl App for NativeApp {
                         }
                         Err(error) => {
                             self.queue_get_error = Some(queue_get_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::QueueUpdateBodyLoaded {
+                    generation,
+                    thread_id,
+                    queue_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_update(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_update_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                            &queue_id,
+                            self.queue_update_target
+                                .as_ref()
+                                .map(|target| target.id.as_str()),
+                        )
+                    {
+                        continue;
+                    }
+                    self.queue_update_loading = false;
+                    match result {
+                        Ok(detail)
+                            if detail.kind == queue::QueueKind::FollowUp
+                                && detail.status == QueueStatus::Queued
+                                && !detail.input_truncated =>
+                        {
+                            self.queue_update_input = detail.input;
+                            self.queue_update_message = None;
+                        }
+                        Ok(_) => {
+                            self.queue_update_input.clear();
+                            self.queue_update_message =
+                                Some("队列消息已变化或正文不完整，请刷新队列后再编辑".into());
+                            self.queue_update_uncertain = true;
+                        }
+                        Err(error) => {
+                            self.queue_update_input.clear();
+                            self.queue_update_message =
+                                Some(queue_get_error_text(&error).to_owned());
+                            self.queue_update_uncertain = true;
+                        }
+                    }
+                }
+                UiEvent::QueueUpdated {
+                    generation,
+                    thread_id,
+                    queue_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_update(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_update_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                            &queue_id,
+                            self.queue_update_target
+                                .as_ref()
+                                .map(|target| target.id.as_str()),
+                        )
+                    {
+                        continue;
+                    }
+                    self.queue_update_busy = false;
+                    match result {
+                        Ok(receipt) => {
+                            self.queue_update_message = None;
+                            self.queue_update_target = None;
+                            self.queue_update_input.clear();
+                            self.queue_update_loading = false;
+                            self.queue_update_uncertain = false;
+                            self.queue_update_request_id =
+                                self.queue_update_request_id.wrapping_add(1);
+                            let _ = receipt;
+                        }
+                        Err(error) => {
+                            self.queue_update_message =
+                                Some(queue_update_error_text(&error).to_owned());
+                            if !matches!(error.code, Some(-32602 | -32003 | -32005)) {
+                                self.queue_update_input.clear();
+                                self.queue_update_uncertain = true;
+                            }
                         }
                     }
                 }
@@ -5305,6 +5650,7 @@ impl App for NativeApp {
         let mut refresh_queue = false;
         let mut start_queue_remove: Option<QueueRemoveTarget> = None;
         let mut start_queue_get: Option<QueueGetTarget> = None;
+        let mut start_queue_update: Option<QueueUpdateTarget> = None;
         let mut refresh_approvals = false;
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
@@ -5316,6 +5662,9 @@ impl App for NativeApp {
         }
         if self.queue_get_target.is_none() && ui.is_dialog_open("queue-get") {
             ui.close_dialog("queue-get");
+        }
+        if self.queue_update_target.is_none() && ui.is_dialog_open("queue-update") {
+            ui.close_dialog("queue-update");
         }
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -5507,6 +5856,8 @@ impl App for NativeApp {
                                     &mut refresh_queue,
                                     &mut start_queue_remove,
                                     &mut start_queue_get,
+                                    &mut start_queue_update,
+                                    self.queue_update_busy,
                                 );
                             }
                             WorkbenchView::Capabilities => render_capabilities_panel(
@@ -5575,6 +5926,33 @@ impl App for NativeApp {
             self.queue_focus_pending = None;
             self.queue_remove_target = Some(target);
             ui.open_dialog("queue-remove");
+        }
+        if let Some(target) = start_queue_update.take()
+            && let Some(thread_id) = self.selected_thread.clone()
+        {
+            self.queue_update_request_id = self.queue_update_request_id.wrapping_add(1);
+            let request_id = self.queue_update_request_id;
+            self.queue_update_target = Some(target.clone());
+            self.queue_update_input.clear();
+            self.queue_update_message = None;
+            self.queue_update_busy = false;
+            self.queue_update_uncertain = false;
+            self.queue_update_loading = true;
+            ui.open_dialog("queue-update");
+            if self
+                .commands
+                .try_send(WorkerCommand::GetQueueForUpdate {
+                    thread_id,
+                    queue_id: target.id,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.queue_update_loading = false;
+                self.queue_update_uncertain = true;
+                self.queue_update_message =
+                    Some("读取请求未发出：Harness 宿主已关闭，请重新连接".into());
+            }
         }
         if let Some(target) = start_queue_get.take()
             && let Some(thread_id) = self.selected_thread.clone()
@@ -5649,6 +6027,89 @@ impl App for NativeApp {
                         self.queue_remove_busy = false;
                         self.queue_remove_message =
                             Some("撤回请求未发出：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+            None => {}
+        }
+        let update_action = if let Some(target) = self.queue_update_target.as_ref() {
+            render_queue_update_dialog(
+                ui,
+                target,
+                &mut self.queue_update_input,
+                self.queue_update_busy,
+                self.queue_update_loading,
+                self.queue_update_uncertain,
+                self.queue_update_message.as_deref(),
+                live_queue_status(&self.queue_state, &target.id),
+            )
+        } else {
+            None
+        };
+        match update_action {
+            Some(QueueUpdateAction::Cancel) => {
+                if !self.queue_update_busy && !self.queue_update_loading {
+                    self.reset_queue_update();
+                }
+            }
+            Some(QueueUpdateAction::Reload) => {
+                if !self.queue_update_busy
+                    && !self.queue_update_loading
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_update_target.clone(),
+                    )
+                {
+                    self.queue_update_request_id = self.queue_update_request_id.wrapping_add(1);
+                    let request_id = self.queue_update_request_id;
+                    self.queue_update_loading = true;
+                    self.queue_update_uncertain = false;
+                    self.queue_update_message = None;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::GetQueueForUpdate {
+                            thread_id,
+                            queue_id: target.id,
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.queue_update_loading = false;
+                        self.queue_update_uncertain = true;
+                        self.queue_update_message =
+                            Some("刷新请求未发出：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+            Some(QueueUpdateAction::Save) => {
+                if !self.queue_update_busy
+                    && !self.queue_update_loading
+                    && !self.queue_update_uncertain
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_update_target.clone(),
+                    )
+                    && live_queue_status(&self.queue_state, &target.id) == Some(QueueStatus::Queued)
+                    && !self.queue_update_input.trim().is_empty()
+                    && self.queue_update_input.chars().count() <= MAX_QUEUE_INPUT_CHARS
+                {
+                    self.queue_update_request_id = self.queue_update_request_id.wrapping_add(1);
+                    let request_id = self.queue_update_request_id;
+                    self.queue_update_busy = true;
+                    self.queue_update_message = None;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::UpdateQueue {
+                            thread_id,
+                            queue_id: target.id,
+                            input: self.queue_update_input.clone(),
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.queue_update_busy = false;
+                        self.queue_update_message =
+                            Some("编辑请求未发出：Harness 宿主已关闭，请重新连接".into());
                     }
                 }
             }
