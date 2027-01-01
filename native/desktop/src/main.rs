@@ -650,6 +650,11 @@ enum WorkerCommand {
         generation: u64,
         request_id: u64,
     },
+    ReadSkillBody {
+        generation: u64,
+        skill_id: String,
+        request_id: u64,
+    },
     Shutdown,
 }
 
@@ -845,6 +850,12 @@ enum UiEvent {
         generation: u64,
         request_id: u64,
         result: Result<skills::Catalog, skills::ReadError>,
+    },
+    SkillBody {
+        generation: u64,
+        skill_id: String,
+        request_id: u64,
+        result: Result<skills::SkillBody, skills::ReadError>,
     },
 }
 
@@ -1669,6 +1680,14 @@ impl HarnessProcess {
             .map_err(|_| skills::ReadError::Failed)?
             .ok_or(skills::ReadError::Unsupported)?;
         skills::parse_catalog(&response).ok_or(skills::ReadError::Failed)
+    }
+
+    fn read_skill_body(&mut self, skill_id: &str) -> Result<skills::SkillBody, skills::ReadError> {
+        let response = self
+            .optional_request("skills/read", json!({"id": skill_id}), REQUEST_TIMEOUT)
+            .map_err(|_| skills::ReadError::Failed)?
+            .ok_or(skills::ReadError::Unsupported)?;
+        skills::parse_skill_read(&response, skill_id).ok_or(skills::ReadError::Failed)
     }
 
     fn read_capabilities(
@@ -2721,11 +2740,22 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut archived_filter = false;
     let mut list_request_id = 0_u64;
     let mut pending_skills = None;
+    let mut pending_skill_body = None;
     loop {
         if let Some(event) = pending_skills.take() {
             match events.try_send(event) {
                 Ok(()) => {}
                 Err(mpsc::TrySendError::Full(event)) => pending_skills = Some(event),
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+            }
+            if let Some(waker) = &waker {
+                waker.wake();
+            }
+        }
+        if let Some(event) = pending_skill_body.take() {
+            match events.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::TrySendError::Full(event)) => pending_skill_body = Some(event),
                 Err(mpsc::TrySendError::Disconnected(_)) => break,
             }
             if let Some(waker) = &waker {
@@ -2870,6 +2900,7 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 request_id,
             } => {
                 pending_skills = None;
+                pending_skill_body = None;
                 generation = generation.wrapping_add(1);
                 archived_filter = archived;
                 list_request_id = request_id;
@@ -3749,6 +3780,24 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         .and_then(HarnessProcess::read_skills);
                     pending_skills = Some(UiEvent::Skills {
                         generation,
+                        request_id,
+                        result,
+                    });
+                }
+            }
+            WorkerCommand::ReadSkillBody {
+                generation: requested,
+                skill_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or(skills::ReadError::Failed)
+                        .and_then(|child| child.read_skill_body(&skill_id));
+                    pending_skill_body = Some(UiEvent::SkillBody {
+                        generation,
+                        skill_id,
                         request_id,
                         result,
                     });
@@ -5962,6 +6011,28 @@ impl NativeApp {
         self.instructions_open = false;
     }
 
+    fn start_skill_body(&mut self, skill_id: String) {
+        let request_id = self.skills.select(skill_id.clone());
+        let generation = self.generation;
+        if self
+            .commands
+            .try_send(WorkerCommand::ReadSkillBody {
+                generation,
+                skill_id: skill_id.clone(),
+                request_id,
+            })
+            .is_err()
+        {
+            self.skills.finish_detail(
+                generation,
+                generation,
+                request_id,
+                &skill_id,
+                Err(skills::ReadError::Busy),
+            );
+        }
+    }
+
     fn close_queue_get(&mut self) -> Option<String> {
         let closed_id = self.queue_get_target.take().map(|target| target.id);
         self.queue_get_request_id = self.queue_get_request_id.wrapping_add(1);
@@ -7113,6 +7184,20 @@ impl App for NativeApp {
                     self.skills
                         .finish(generation, self.generation, request_id, result);
                 }
+                UiEvent::SkillBody {
+                    generation,
+                    skill_id,
+                    request_id,
+                    result,
+                } => {
+                    self.skills.finish_detail(
+                        generation,
+                        self.generation,
+                        request_id,
+                        &skill_id,
+                        result,
+                    );
+                }
                 UiEvent::Capabilities {
                     generation,
                     request_id,
@@ -7322,7 +7407,7 @@ impl App for NativeApp {
         let mut refresh_usage = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
-        let mut refresh_skills = false;
+        let mut skills_action = skills::PanelAction::None;
         let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
         if self.queue_remove_target.is_none() && ui.is_dialog_open("queue-remove") {
@@ -7569,7 +7654,7 @@ impl App for NativeApp {
                                 &mut self.usage_view,
                                 &mut refresh_usage,
                             ),
-                            WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
+                            WorkbenchView::Skills => skills_action = self.skills.render(ui),
                             WorkbenchView::Search => {
                                 open_search_thread =
                                     render_search_panel(ui, &mut self.search, &|thread_id| {
@@ -8268,24 +8353,35 @@ impl App for NativeApp {
             self.view = WorkbenchView::History;
             self.select_thread(thread_id);
         }
-        if refresh_skills {
-            let request_id = self.skills.begin();
-            let generation = self.generation;
-            if self
-                .commands
-                .try_send(WorkerCommand::ReadSkills {
-                    generation,
-                    request_id,
-                })
-                .is_err()
-            {
-                self.skills.finish(
-                    generation,
-                    generation,
-                    request_id,
-                    Err(skills::ReadError::Busy),
-                );
+        match skills_action {
+            skills::PanelAction::None => {}
+            skills::PanelAction::RefreshCatalog => {
+                let request_id = self.skills.begin();
+                let generation = self.generation;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadSkills {
+                        generation,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.skills.finish(
+                        generation,
+                        generation,
+                        request_id,
+                        Err(skills::ReadError::Busy),
+                    );
+                }
             }
+            skills::PanelAction::ReadBody(skill_id) => {
+                self.start_skill_body(skill_id);
+            }
+        }
+        match self.skills.render_detail(ui) {
+            skills::DetailAction::None => {}
+            skills::DetailAction::Close => self.skills.close_detail(),
+            skills::DetailAction::Retry(skill_id) => self.start_skill_body(skill_id),
         }
         if matches!(self.view, WorkbenchView::Capabilities)
             && matches!(self.state, ConnectionState::Ready)
