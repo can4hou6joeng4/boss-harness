@@ -1,3 +1,7 @@
+## 0.2.0-rc.1738 - 2027-01-02
+
+- 为 CPUI 原生上下文面板增加只读压缩计划预览（[Issue #5644](https://github.com/can4hou6joeng4/boss-harness/issues/5644)）：复用既有 `context/compact/plan`，仅发送 `threadId`，不调用 `context/compact/start`、`abort` 或 `context/compact`，不修改会话或全局配置。回执按 Electron `contextPlan.ts` 口径整体校验：会话匹配、回合与条目标识、64 位小写十六进制来源摘要、非负安全整数计数、保留回合去重与上限、首条保留条目与保留条目数一致性，以及选择方式、来源条目清单、摘要版本、检查点摘要与用量锚点校准字段；非法整单拒绝并显示固定文案。展示来源条目数、保留条目与估算 token、保留回合数、首条保留条目与锚点校准状态；摘要不在 `Debug` 中保留，错误不回显 RPC 正文，不自动重试。事件绑定连接代际、选中会话与请求编号；切换会话、清空选择或断开时清空计划与错误。新增离线单测；候选号不代表已发布。
+
 ## 0.2.0-rc.1737 - 2027-01-02
 
 - 为 CPUI 原生工作台增加只读脱敏会话导出预览（[Issue #5642](https://github.com/can4hou6joeng4/boss-harness/issues/5642)）：复用既有 `thread/export`，不新增 RPC 方法、不写文件、不改变权限。仅当 `initialize` 声明 `capabilities.threadExport` 为真时显示“导出预览”标签；请求只携带 `threadId`、`view`（log/branch）、`format`（markdown/json/html）与 `includeToolResults`，包含工具结果明文前必须由用户显式勾选确认。回执严格匹配会话、视图、格式与工具结果选项，校验媒体类型、正文非空且不超过 768 KiB、字节数一致、`maxBytes` 范围、截断标志、回合计数与四项脱敏计数；不合法整单拒绝。导出正文不在 `Debug` 或错误中保留，错误使用固定文案，不自动重试。预览以只读可选择文本展示并显示截断、回合与脱敏统计；事件绑定连接代际、选中会话、请求编号与请求参数，切换选项、切换会话或断开时清空正文与确认状态。新增离线单测；候选号不代表已发布。
