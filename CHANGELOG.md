@@ -1,3 +1,7 @@
+## 0.2.0-rc.1726 - 2027-01-02
+
+- 为 CPUI 原生队列增加转为当前回合（[Issue #5620](https://github.com/can4hou6joeng4/boss-harness/issues/5620)）：仅 `queued` 的后续消息可发起转向，先经 `queue/get` 核对完整未截断正文以及不带技能与自动压缩覆盖，并要求当前已观察到且匹配的运行中回合。发送 `queue/steer` 仅携带 `threadId`、`queueId`、`expectedTurnId`，由内核原子提升而不组合撤回再添加；回执严格校验 `queueItem.id/kind/status/input/expectedTurnId`，正文不进入回执与调试输出。请求绑定连接代际、选中线程、请求令牌与队列标识，固定错误文案；仅成功或明确拒绝刷新队列，未确认结果隐藏发送入口并只允许手动刷新核对，不会自动重试。候选号不代表已发布。
+
 ## 0.2.0-rc.1725 - 2027-01-01
 
 - 为 CPUI 原生队列增加投递前正文编辑（[Issue #5618](https://github.com/can4hou6joeng4/boss-harness/issues/5618)）：仅 `queued` 的后续消息可从队列面板发起编辑，先经 `queue/get` 读取完整正文再显示多行编辑器，避免把截断预览写回；正文按 Unicode 字符计非空且最多 100,000 个，保留队列项身份与元数据。`queue/update` 回执严格校验 `queueItem.id/kind/status/input`，固定错误文案不回显正文，绑定连接代际、线程、请求令牌与队列标识；仅成功或明确拒绝时刷新队列，超时、断连或畸形回执保持“结果未确认”并只允许手动刷新核对，不自动重试。更新原生预览文档与离线回归；不新增 RPC 方法，不包含 `queue/steer`、重试、Electron 入口切换或发布动作。候选号不代表已发布。

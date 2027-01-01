@@ -53,6 +53,12 @@ pub(super) struct TurnState {
     pub(super) status: TurnStatus,
 }
 
+impl TurnState {
+    pub(super) fn turn_id(&self) -> &str {
+        &self.turn_id
+    }
+}
+
 pub(super) fn parse_turn_status_notification(frame: &Value) -> Option<TurnStatusEvent> {
     if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0") || frame.get("id").is_some() {
         return None;

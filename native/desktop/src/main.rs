@@ -19,6 +19,7 @@ mod queue;
 mod queue_add;
 mod queue_get;
 mod queue_remove;
+mod queue_steer;
 mod queue_update;
 mod skills;
 mod stream;
@@ -67,6 +68,13 @@ use queue_remove::{
     parse_queue_remove_response, queue_focus_after_removal, queue_item_removable,
     queue_remove_error_text, queue_remove_params, queue_remove_should_refresh,
     queue_remove_target_for, removable_queue_order,
+};
+use queue_steer::{
+    QUEUE_STEER_SOURCE_INELIGIBLE, QueueSteerReceipt, QueueSteerSource, QueueSteerTarget,
+    accepts_queue_steer, parse_queue_steer_response, parse_queue_steer_source_response,
+    queue_steer_can_send, queue_steer_error_text, queue_steer_params, queue_steer_should_refresh,
+    queue_steer_source_eligible, queue_steer_source_error_text, queue_steer_target_for,
+    queue_steer_turn_valid,
 };
 use queue_update::{
     MAX_QUEUE_INPUT_CHARS, QueueUpdateReceipt, QueueUpdateTarget, accepts_queue_update,
@@ -532,6 +540,18 @@ enum WorkerCommand {
         input: String,
         request_id: u64,
     },
+    GetQueueForSteer {
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+    },
+    SteerQueue {
+        thread_id: String,
+        queue_id: String,
+        expected_turn_id: String,
+        input: String,
+        request_id: u64,
+    },
     ReadApprovals {
         thread_id: String,
         request_id: u64,
@@ -667,6 +687,21 @@ enum UiEvent {
         queue_id: String,
         request_id: u64,
         result: Result<QueueItemDetail, RpcError>,
+    },
+    QueueSteerBodyLoaded {
+        generation: u64,
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+        result: Result<QueueSteerSource, RpcError>,
+    },
+    QueueSteered {
+        generation: u64,
+        thread_id: String,
+        queue_id: String,
+        expected_turn_id: String,
+        request_id: u64,
+        result: Result<QueueSteerReceipt, RpcError>,
     },
     Approvals {
         generation: u64,
@@ -1439,6 +1474,34 @@ impl HarnessProcess {
             REQUEST_TIMEOUT,
         )?;
         parse_queue_update_response(&response, queue_id, input)
+    }
+
+    fn get_queue_for_steer(
+        &mut self,
+        thread_id: &str,
+        queue_id: &str,
+    ) -> Result<QueueSteerSource, RpcError> {
+        let response = self.request_with_error(
+            "queue/get",
+            queue_get_params(thread_id, queue_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_steer_source_response(&response, queue_id)
+    }
+
+    fn steer_queue(
+        &mut self,
+        thread_id: &str,
+        queue_id: &str,
+        expected_turn_id: &str,
+        input: &str,
+    ) -> Result<QueueSteerReceipt, RpcError> {
+        let response = self.request_with_error(
+            "queue/steer",
+            queue_steer_params(thread_id, queue_id, expected_turn_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_steer_response(&response, queue_id, expected_turn_id, input)
     }
 
     fn read_approvals(&mut self, thread_id: &str) -> Result<ApprovalList, String> {
@@ -3286,6 +3349,67 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::GetQueueForSteer {
+                thread_id,
+                queue_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.get_queue_for_steer(&thread_id, &queue_id);
+                    let _ = events.send(UiEvent::QueueSteerBodyLoaded {
+                        generation,
+                        thread_id,
+                        queue_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::SteerQueue {
+                thread_id,
+                queue_id,
+                expected_turn_id,
+                input,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result =
+                        child.steer_queue(&thread_id, &queue_id, &expected_turn_id, &input);
+                    if queue_steer_should_refresh(&result)
+                        && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
+                    {
+                        child.queue_refresh_pending = true;
+                    }
+                    let _ = events.send(UiEvent::QueueSteered {
+                        generation,
+                        thread_id,
+                        queue_id,
+                        expected_turn_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadApprovals {
                 thread_id,
                 request_id,
@@ -3450,6 +3574,25 @@ fn render_thread_list(
     }
 }
 
+fn live_queue_followup(queue_state: &QueueState, queue_id: &str) -> bool {
+    matches!(queue_state, QueueState::Loaded { snapshot, .. } if snapshot.items.iter().any(|item| {
+        item.id == queue_id
+            && item.kind == queue::QueueKind::FollowUp
+            && item.status == QueueStatus::Queued
+    }))
+}
+
+fn running_turn_id<'a>(
+    turn_states: &'a HashMap<String, TurnState>,
+    thread_id: &str,
+) -> Option<&'a str> {
+    turn_states
+        .get(thread_id)
+        .filter(|state| state.status == TurnStatus::Running)
+        .map(TurnState::turn_id)
+        .filter(|turn_id| queue_steer_turn_valid(turn_id))
+}
+
 fn live_queue_status(queue_state: &QueueState, queue_id: &str) -> Option<QueueStatus> {
     match queue_state {
         QueueState::Loaded { snapshot, .. } => snapshot
@@ -3476,6 +3619,9 @@ fn render_queue_panel(
     start_get: &mut Option<QueueGetTarget>,
     start_update: &mut Option<QueueUpdateTarget>,
     update_busy: bool,
+    start_steer: &mut Option<QueueSteerTarget>,
+    steer_busy: bool,
+    steer_available: bool,
 ) {
     if let Some(message) = panel_message {
         ui.alert(message).danger().title("撤回队列消息");
@@ -3511,6 +3657,9 @@ fn render_queue_panel(
             ));
             if snapshot.truncated {
                 ui.text("仅显示部分队列记录");
+            }
+            if !steer_available {
+                ui.text("需要当前会话存在已知运行中的回合才能转为当前回合");
             }
             if *refreshing {
                 ui.text("正在更新队列…");
@@ -3566,6 +3715,14 @@ fn render_queue_panel(
                                     .response();
                                 if response.clicked() && !update_busy {
                                     *start_update = queue_update_target_for(snapshot, &item.id);
+                                }
+                                let steer_response = ui
+                                    .button("转为当前回合")
+                                    .aria_label(format!("将排队消息 {} 转为当前回合", item.id))
+                                    .disabled(steer_busy || !steer_available)
+                                    .response();
+                                if steer_response.clicked() && !steer_busy && steer_available {
+                                    *start_steer = queue_steer_target_for(snapshot, &item.id);
                                 }
                             }
                             if queue_item_removable(item.status) {
@@ -3775,6 +3932,104 @@ fn render_queue_update_dialog(
         });
     if shown.is_none() && ui.dialog_dismissed("queue-update") && !busy && !loading {
         Some(QueueUpdateAction::Cancel)
+    } else {
+        action
+    }
+}
+
+enum QueueSteerAction {
+    Cancel,
+    Send,
+    Reload,
+}
+
+fn render_queue_steer_dialog(
+    ui: &mut Ui<'_>,
+    target: &QueueSteerTarget,
+    source: Option<&QueueSteerSource>,
+    running_turn_id: Option<&str>,
+    live_queued_followup: bool,
+    busy: bool,
+    loading: bool,
+    uncertain: bool,
+    message: Option<&str>,
+) -> Option<QueueSteerAction> {
+    let mut action = None;
+    let expected_turn_id = target.expected_turn_id.as_deref();
+    let turn_matches = expected_turn_id.is_some() && expected_turn_id == running_turn_id;
+    let source_eligible = source.is_some_and(queue_steer_source_eligible);
+    let can_send = queue_steer_can_send(
+        source,
+        expected_turn_id,
+        running_turn_id,
+        live_queued_followup,
+    );
+    let needs_reload = source.is_none() || uncertain || !source_eligible;
+    let shown = ui
+        .dialog("queue-steer")
+        .title("转为当前回合")
+        .children(|ui| {
+            ui.text(format!("队列消息 {}", target.id));
+            if let Some(turn_id) = expected_turn_id {
+                ui.text(format!("目标回合 {turn_id}"));
+            }
+            if loading {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在核对完整正文与队列状态…");
+                });
+            } else if uncertain {
+                ui.text("转为当前回合的结果尚未确认，请刷新队列并核对状态。");
+            } else if source.is_some() && source_eligible {
+                ui.text("消息将在当前回合结束时优先作为转向投递。");
+            }
+            if !live_queued_followup {
+                ui.alert("这条消息已不在排队状态，不能转为当前回合。")
+                    .danger();
+            } else if !turn_matches && !loading && !uncertain {
+                ui.alert("目标回合已经结束或发生变化，不能转为当前回合。")
+                    .danger();
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                let cancel_button = ui.button("取消").disabled(busy || loading).response();
+                ui.focus_on_open(&cancel_button);
+                if cancel_button.clicked() && !busy && !loading {
+                    ui.close_dialog("queue-steer");
+                    action = Some(QueueSteerAction::Cancel);
+                }
+                if needs_reload {
+                    if ui
+                        .button("刷新核对")
+                        .loading(loading)
+                        .disabled(loading || busy)
+                        .clicked()
+                        && !loading
+                        && !busy
+                    {
+                        action = Some(QueueSteerAction::Reload);
+                    }
+                } else {
+                    let send_button = ui
+                        .button(if busy {
+                            "正在提交…"
+                        } else {
+                            "转为当前回合"
+                        })
+                        .primary()
+                        .loading(busy)
+                        .disabled(busy || loading || !can_send)
+                        .response();
+                    if send_button.clicked() && !busy && !loading && can_send {
+                        action = Some(QueueSteerAction::Send);
+                    }
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("queue-steer") && !busy && !loading {
+        Some(QueueSteerAction::Cancel)
     } else {
         action
     }
@@ -4392,6 +4647,13 @@ struct NativeApp {
     queue_update_uncertain: bool,
     queue_update_message: Option<String>,
     queue_update_request_id: u64,
+    queue_steer_target: Option<QueueSteerTarget>,
+    queue_steer_source: Option<QueueSteerSource>,
+    queue_steer_busy: bool,
+    queue_steer_loading: bool,
+    queue_steer_uncertain: bool,
+    queue_steer_message: Option<String>,
+    queue_steer_request_id: u64,
     queue_add_request_id: u64,
     capability_state: CapabilityState,
     capability_request_id: u64,
@@ -4483,6 +4745,13 @@ impl NativeApp {
             queue_update_uncertain: false,
             queue_update_message: None,
             queue_update_request_id: 0,
+            queue_steer_target: None,
+            queue_steer_source: None,
+            queue_steer_busy: false,
+            queue_steer_loading: false,
+            queue_steer_uncertain: false,
+            queue_steer_message: None,
+            queue_steer_request_id: 0,
             queue_add_request_id: 0,
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
@@ -4517,6 +4786,7 @@ impl NativeApp {
         self.reset_queue_remove();
         self.reset_queue_get();
         self.reset_queue_update();
+        self.reset_queue_steer();
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
@@ -4557,6 +4827,7 @@ impl NativeApp {
         self.reset_queue_remove();
         self.reset_queue_get();
         self.reset_queue_update();
+        self.reset_queue_steer();
         self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
         self.composer.sending = false;
         self.composer.pending_send = None;
@@ -4631,6 +4902,16 @@ impl NativeApp {
         self.queue_update_loading = false;
         self.queue_update_uncertain = false;
         self.queue_update_message = None;
+    }
+
+    fn reset_queue_steer(&mut self) {
+        self.queue_steer_request_id = self.queue_steer_request_id.wrapping_add(1);
+        self.queue_steer_target = None;
+        self.queue_steer_source = None;
+        self.queue_steer_busy = false;
+        self.queue_steer_loading = false;
+        self.queue_steer_uncertain = false;
+        self.queue_steer_message = None;
     }
 
     fn close_queue_get(&mut self) -> Option<String> {
@@ -5205,6 +5486,20 @@ impl App for NativeApp {
                             {
                                 self.reset_queue_update();
                             }
+                            let stale_steer_target =
+                                self.queue_steer_target.as_ref().is_some_and(|target| {
+                                    !snapshot.items.iter().any(|item| {
+                                        item.id == target.id
+                                            && item.kind == queue::QueueKind::FollowUp
+                                            && item.status == QueueStatus::Queued
+                                    })
+                                });
+                            if stale_steer_target
+                                && !self.queue_steer_busy
+                                && !self.queue_steer_loading
+                            {
+                                self.reset_queue_steer();
+                            }
                             QueueState::Loaded {
                                 snapshot,
                                 refreshing: false,
@@ -5349,6 +5644,102 @@ impl App for NativeApp {
                             if !matches!(error.code, Some(-32602 | -32003 | -32005)) {
                                 self.queue_update_input.clear();
                                 self.queue_update_uncertain = true;
+                            }
+                        }
+                    }
+                }
+                UiEvent::QueueSteerBodyLoaded {
+                    generation,
+                    thread_id,
+                    queue_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_steer(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_steer_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                            &queue_id,
+                            self.queue_steer_target
+                                .as_ref()
+                                .map(|target| target.id.as_str()),
+                        )
+                    {
+                        continue;
+                    }
+                    self.queue_steer_loading = false;
+                    self.queue_steer_source = None;
+                    match result {
+                        Ok(source) if queue_steer_source_eligible(&source) => {
+                            self.queue_steer_source = Some(source);
+                            self.queue_steer_message = None;
+                        }
+                        Ok(_) => {
+                            self.queue_steer_message =
+                                Some(QUEUE_STEER_SOURCE_INELIGIBLE.to_owned());
+                        }
+                        Err(error) => {
+                            self.queue_steer_message =
+                                Some(queue_steer_source_error_text(&error).to_owned());
+                            self.queue_steer_uncertain = true;
+                        }
+                    }
+                }
+                UiEvent::QueueSteered {
+                    generation,
+                    thread_id,
+                    queue_id,
+                    expected_turn_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_steer(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_steer_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                            &queue_id,
+                            self.queue_steer_target
+                                .as_ref()
+                                .map(|target| target.id.as_str()),
+                        )
+                    {
+                        continue;
+                    }
+                    self.queue_steer_busy = false;
+                    self.queue_steer_source = None;
+                    match result {
+                        Ok(receipt) => {
+                            if receipt.id == queue_id
+                                && receipt.expected_turn_id == expected_turn_id
+                            {
+                                self.queue_steer_target = None;
+                                self.queue_steer_loading = false;
+                                self.queue_steer_uncertain = false;
+                                self.queue_steer_message = None;
+                                self.queue_steer_request_id =
+                                    self.queue_steer_request_id.wrapping_add(1);
+                            } else {
+                                self.queue_steer_uncertain = true;
+                                self.queue_steer_message = Some(
+                                    "转为当前回合结果未确认，请刷新队列后再试，不会自动重试".into(),
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            self.queue_steer_message =
+                                Some(queue_steer_error_text(&error).to_owned());
+                            if matches!(error.code, Some(-32602 | -32003 | -32004 | -32005)) {
+                                self.queue_steer_uncertain = false;
+                            } else {
+                                self.queue_steer_uncertain = true;
                             }
                         }
                     }
@@ -5651,6 +6042,7 @@ impl App for NativeApp {
         let mut start_queue_remove: Option<QueueRemoveTarget> = None;
         let mut start_queue_get: Option<QueueGetTarget> = None;
         let mut start_queue_update: Option<QueueUpdateTarget> = None;
+        let mut start_queue_steer: Option<QueueSteerTarget> = None;
         let mut refresh_approvals = false;
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
@@ -5665,6 +6057,9 @@ impl App for NativeApp {
         }
         if self.queue_update_target.is_none() && ui.is_dialog_open("queue-update") {
             ui.close_dialog("queue-update");
+        }
+        if self.queue_steer_target.is_none() && ui.is_dialog_open("queue-steer") {
+            ui.close_dialog("queue-steer");
         }
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -5843,6 +6238,10 @@ impl App for NativeApp {
                                     .queue_get_target
                                     .as_ref()
                                     .map(|target| target.id.as_str());
+                                let steer_available =
+                                    self.selected_thread.as_deref().is_some_and(|thread_id| {
+                                        running_turn_id(&self.turn_states, thread_id).is_some()
+                                    });
                                 render_queue_panel(
                                     ui,
                                     &self.queue_state,
@@ -5858,6 +6257,9 @@ impl App for NativeApp {
                                     &mut start_queue_get,
                                     &mut start_queue_update,
                                     self.queue_update_busy,
+                                    &mut start_queue_steer,
+                                    self.queue_steer_busy,
+                                    steer_available,
                                 );
                             }
                             WorkbenchView::Capabilities => render_capabilities_panel(
@@ -5952,6 +6354,36 @@ impl App for NativeApp {
                 self.queue_update_uncertain = true;
                 self.queue_update_message =
                     Some("读取请求未发出：Harness 宿主已关闭，请重新连接".into());
+            }
+        }
+        if let Some(mut target) = start_queue_steer.take()
+            && let Some(thread_id) = self.selected_thread.clone()
+        {
+            if let Some(expected_turn_id) = running_turn_id(&self.turn_states, &thread_id) {
+                target.expected_turn_id = Some(expected_turn_id.to_owned());
+                self.queue_steer_request_id = self.queue_steer_request_id.wrapping_add(1);
+                let request_id = self.queue_steer_request_id;
+                self.queue_steer_target = Some(target.clone());
+                self.queue_steer_source = None;
+                self.queue_steer_message = None;
+                self.queue_steer_busy = false;
+                self.queue_steer_uncertain = false;
+                self.queue_steer_loading = true;
+                ui.open_dialog("queue-steer");
+                if self
+                    .commands
+                    .try_send(WorkerCommand::GetQueueForSteer {
+                        thread_id,
+                        queue_id: target.id,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.queue_steer_loading = false;
+                    self.queue_steer_uncertain = true;
+                    self.queue_steer_message =
+                        Some("读取请求未发出：Harness 宿主已关闭，请重新连接".into());
+                }
             }
         }
         if let Some(target) = start_queue_get.take()
@@ -6110,6 +6542,109 @@ impl App for NativeApp {
                         self.queue_update_busy = false;
                         self.queue_update_message =
                             Some("编辑请求未发出：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+            None => {}
+        }
+        let steer_action = if let Some(target) = self.queue_steer_target.as_ref() {
+            let running_turn = self
+                .selected_thread
+                .as_deref()
+                .and_then(|thread_id| running_turn_id(&self.turn_states, thread_id));
+            render_queue_steer_dialog(
+                ui,
+                target,
+                self.queue_steer_source.as_ref(),
+                running_turn,
+                live_queue_followup(&self.queue_state, &target.id),
+                self.queue_steer_busy,
+                self.queue_steer_loading,
+                self.queue_steer_uncertain,
+                self.queue_steer_message.as_deref(),
+            )
+        } else {
+            None
+        };
+        match steer_action {
+            Some(QueueSteerAction::Cancel) => {
+                if !self.queue_steer_busy && !self.queue_steer_loading {
+                    self.reset_queue_steer();
+                }
+            }
+            Some(QueueSteerAction::Reload) => {
+                if !self.queue_steer_busy
+                    && !self.queue_steer_loading
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_steer_target.clone(),
+                    )
+                {
+                    self.queue_steer_request_id = self.queue_steer_request_id.wrapping_add(1);
+                    let request_id = self.queue_steer_request_id;
+                    self.queue_steer_source = None;
+                    self.queue_steer_loading = true;
+                    self.queue_steer_uncertain = false;
+                    self.queue_steer_message = None;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::GetQueueForSteer {
+                            thread_id,
+                            queue_id: target.id,
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.queue_steer_loading = false;
+                        self.queue_steer_uncertain = true;
+                        self.queue_steer_message =
+                            Some("刷新请求未发出：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+            Some(QueueSteerAction::Send) => {
+                if !self.queue_steer_busy
+                    && !self.queue_steer_loading
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_steer_target.clone(),
+                    )
+                {
+                    let running_turn = running_turn_id(&self.turn_states, &thread_id);
+                    let live = live_queue_followup(&self.queue_state, &target.id);
+                    let expected = target.expected_turn_id.as_deref();
+                    if queue_steer_can_send(
+                        self.queue_steer_source.as_ref(),
+                        expected,
+                        running_turn,
+                        live,
+                    ) && let (Some(expected_turn_id), Some(source)) = (
+                        target.expected_turn_id.clone(),
+                        self.queue_steer_source.as_ref(),
+                    ) {
+                        let input = source.input.clone();
+                        self.queue_steer_request_id = self.queue_steer_request_id.wrapping_add(1);
+                        let request_id = self.queue_steer_request_id;
+                        self.queue_steer_busy = true;
+                        self.queue_steer_message = None;
+                        if self
+                            .commands
+                            .try_send(WorkerCommand::SteerQueue {
+                                thread_id,
+                                queue_id: target.id,
+                                expected_turn_id,
+                                input,
+                                request_id,
+                            })
+                            .is_err()
+                        {
+                            self.queue_steer_busy = false;
+                            self.queue_steer_source = None;
+                            self.queue_steer_uncertain = true;
+                            self.queue_steer_message = Some(
+                                "转为当前回合请求未发出：Harness 宿主已关闭，请重新连接".into(),
+                            );
+                        }
                     }
                 }
             }
