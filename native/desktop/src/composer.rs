@@ -3,6 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use crate::auto_compaction::CompactionOverride;
+
 const MAX_CLIENT_MESSAGE_ID_CHARS: usize = 128;
 
 static CLIENT_MESSAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -67,6 +69,7 @@ pub(super) fn turn_start_params(
     input: &str,
     client_user_message_id: &str,
     skill_ids: &[String],
+    auto_compaction: Option<CompactionOverride>,
 ) -> Value {
     let mut params = serde_json::json!({
         "threadId": thread_id,
@@ -75,6 +78,9 @@ pub(super) fn turn_start_params(
     });
     if !skill_ids.is_empty() {
         params["skillIds"] = serde_json::json!(skill_ids);
+    }
+    if let Some(policy) = auto_compaction {
+        params["autoCompaction"] = policy.to_json();
     }
     params
 }
@@ -159,13 +165,24 @@ mod tests {
 
     #[test]
     fn turn_start_params_carry_required_fields() {
-        let params = turn_start_params("t1", "你好", "n1-1", &[]);
+        let params = turn_start_params("t1", "你好", "n1-1", &[], None);
         assert_eq!(params["threadId"], json!("t1"));
         assert_eq!(params["input"], json!("你好"));
         assert_eq!(params["clientUserMessageId"], json!("n1-1"));
         assert!(params.get("skillIds").is_none());
-        let params = turn_start_params("t1", "你好", "n1-1", &["a".to_owned()]);
+        let params = turn_start_params("t1", "你好", "n1-1", &["a".to_owned()], None);
         assert_eq!(params["skillIds"], json!(["a"]));
+        assert!(params.get("autoCompaction").is_none());
+        let policy = CompactionOverride {
+            enabled: false,
+            trigger_percent: 55,
+            keep_recent_tokens: 4096,
+        };
+        let params = turn_start_params("t1", "你好", "n1-1", &[], Some(policy));
+        assert_eq!(
+            params["autoCompaction"],
+            json!({"enabled": false, "triggerPercent": 55, "keepRecentTokens": 4096})
+        );
     }
 
     #[test]

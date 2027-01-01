@@ -38,6 +38,7 @@ mod usage;
 mod approval;
 mod approval_desk;
 mod approval_notify;
+mod auto_compaction;
 
 use approval::{ApprovalList, approval_list_params, deadline_label, parse_approval_list};
 use approval_desk::{
@@ -49,13 +50,15 @@ use approval_notify::{
     ApprovalNotice, ApprovalNoticeBook, notice_text, parse_approval_decided,
     parse_approval_requested,
 };
+use auto_compaction::{AutoCompactionState, CompactionOverride};
 use capability::{
     CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
 };
 use composer::{
-    classify_turn_interrupt_error, classify_turn_start_error, interrupt_outcome_text,
-    next_client_user_message_id, parse_turn_interrupt_response, parse_turn_start_response,
-    turn_interrupt_error_text, turn_interrupt_params, turn_start_error_text, turn_start_params,
+    TurnStartErrorKind, classify_turn_interrupt_error, classify_turn_start_error,
+    interrupt_outcome_text, next_client_user_message_id, parse_turn_interrupt_response,
+    parse_turn_start_response, turn_interrupt_error_text, turn_interrupt_params,
+    turn_start_error_text, turn_start_params,
 };
 use composer_skills::{
     MAX_TURN_SKILLS, prune_missing, retain_unsubmitted, skill_ids_valid, toggle_skill,
@@ -552,6 +555,7 @@ enum WorkerCommand {
         input: String,
         client_user_message_id: String,
         skill_ids: Vec<String>,
+        auto_compaction: Option<CompactionOverride>,
         request_id: u64,
     },
     InterruptTurn {
@@ -584,6 +588,7 @@ enum WorkerCommand {
         input: String,
         client_user_message_id: String,
         skill_ids: Vec<String>,
+        auto_compaction: Option<CompactionOverride>,
         request_id: u64,
     },
     GetQueueForUpdate {
@@ -1611,10 +1616,17 @@ impl HarnessProcess {
         input: &str,
         client_user_message_id: &str,
         skill_ids: &[String],
+        auto_compaction: Option<CompactionOverride>,
     ) -> Result<QueueAddition, RpcError> {
         let response = self.request_with_error(
             "queue/add",
-            queue_add_params(thread_id, input, client_user_message_id, skill_ids),
+            queue_add_params(
+                thread_id,
+                input,
+                client_user_message_id,
+                skill_ids,
+                auto_compaction,
+            ),
             REQUEST_TIMEOUT,
         )?;
         parse_queue_add_response(&response, input, client_user_message_id)
@@ -3339,11 +3351,17 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 input,
                 client_user_message_id,
                 skill_ids,
+                auto_compaction,
                 request_id,
             } => {
                 if let Some(child) = process.as_mut() {
-                    let params =
-                        turn_start_params(&thread_id, &input, &client_user_message_id, &skill_ids);
+                    let params = turn_start_params(
+                        &thread_id,
+                        &input,
+                        &client_user_message_id,
+                        &skill_ids,
+                        auto_compaction,
+                    );
                     let result = child
                         .request("turn/start", params)
                         .and_then(|response| parse_turn_start_response(&response));
@@ -3553,11 +3571,17 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 input,
                 client_user_message_id,
                 skill_ids,
+                auto_compaction,
                 request_id,
             } => {
                 if let Some(child) = process.as_mut() {
-                    let result =
-                        child.add_queue(&thread_id, &input, &client_user_message_id, &skill_ids);
+                    let result = child.add_queue(
+                        &thread_id,
+                        &input,
+                        &client_user_message_id,
+                        &skill_ids,
+                        auto_compaction,
+                    );
                     if queue_add_should_refresh(&result)
                         && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
                     {
@@ -4374,6 +4398,96 @@ enum QueueUpdateAction {
     Cancel,
     Save,
     Reload,
+}
+
+fn compaction_defaults(config: &ConfigSummary) -> Option<CompactionOverride> {
+    Some(CompactionOverride {
+        enabled: config.compaction_enabled?,
+        trigger_percent: u32::try_from(config.compaction_trigger_percent?).ok()?,
+        keep_recent_tokens: u32::try_from(config.compaction_keep_recent_tokens?).ok()?,
+    })
+}
+
+fn render_auto_compaction_dialog(ui: &mut Ui<'_>, state: &mut AutoCompactionState) -> bool {
+    let mut closed = false;
+    let mut applied = false;
+    let mut cleared = false;
+    let shown = ui
+        .dialog("auto-compaction")
+        .title("下一回合自动压缩覆盖")
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .children(|ui| {
+                    let close_button = ui.button("关闭").aria_label("关闭自动压缩覆盖").response();
+                    ui.focus_on_open(&close_button);
+                    if close_button.clicked() {
+                        ui.close_dialog("auto-compaction");
+                        closed = true;
+                    }
+                });
+            ui.text("只作用于下一条发送（直接发送或排队），不修改会话或全局配置。");
+            ui.row().gap(8).items_center().children(|ui| {
+                if ui
+                    .toggle(&mut state.draft.enabled, "开启自动压缩")
+                    .changed()
+                {
+                    state.dirty = true;
+                }
+            });
+            ui.row().gap(8).items_center().children(|ui| {
+                ui.text("触发阈值（%）");
+                if ui
+                    .text_input(&mut state.draft.trigger_percent)
+                    .placeholder("1 - 100")
+                    .changed()
+                {
+                    state.dirty = true;
+                }
+            });
+            ui.row().gap(8).items_center().children(|ui| {
+                ui.text("近期保留目标（token）");
+                if ui
+                    .text_input(&mut state.draft.keep_recent_tokens)
+                    .placeholder("1 - 1000000")
+                    .changed()
+                {
+                    state.dirty = true;
+                }
+            });
+            if let Some(message) = &state.error {
+                ui.alert(message.as_str()).danger();
+            }
+            ui.row().gap(8).children(|ui| {
+                if ui
+                    .button("应用到下一条")
+                    .aria_label("应用自动压缩覆盖")
+                    .clicked()
+                {
+                    applied = true;
+                }
+                if ui
+                    .button("清除覆盖")
+                    .aria_label("清除自动压缩覆盖")
+                    .clicked()
+                {
+                    cleared = true;
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("auto-compaction") {
+        closed = true;
+    }
+    if applied {
+        let _ = state.apply();
+    }
+    if cleared {
+        state.clear();
+    }
+    closed
 }
 
 fn render_queue_update_dialog(
@@ -5688,6 +5802,20 @@ fn render_detail(
                 } else {
                     ui.text("正在读取技能目录…");
                 }
+                ui.row().gap(8).items_center().children(|ui| {
+                    if ui
+                        .button("自动压缩覆盖")
+                        .aria_label("设置下一回合自动压缩覆盖")
+                        .disabled(composer.sending)
+                        .clicked()
+                    {
+                        composer.auto_compaction.error = None;
+                        ui.open_dialog("auto-compaction");
+                    }
+                    if let Some(status) = composer.auto_compaction.status_text() {
+                        ui.text(status);
+                    }
+                });
                 let send_label = if running { "排队" } else { "发送" };
                 let send_clicked = ui
                     .button(send_label)
@@ -5891,6 +6019,8 @@ struct ComposerState {
     input: String,
     skill_ids: Vec<String>,
     pending_skill_ids: Option<Vec<String>>,
+    auto_compaction: AutoCompactionState,
+    pending_auto_compaction: Option<(CompactionOverride, u64)>,
     sending: bool,
     error: Option<String>,
     pending_send: Option<String>,
@@ -6016,6 +6146,8 @@ impl NativeApp {
         self.composer.sending = false;
         self.composer.pending_send = None;
         self.composer.pending_skill_ids = None;
+        self.composer.pending_auto_compaction = None;
+        self.composer.auto_compaction.reset();
         self.composer.skill_ids.clear();
         self.composer.client_user_message_id = None;
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
@@ -6065,6 +6197,8 @@ impl NativeApp {
         self.composer.sending = false;
         self.composer.pending_send = None;
         self.composer.pending_skill_ids = None;
+        self.composer.pending_auto_compaction = None;
+        self.composer.auto_compaction.reset();
         self.composer.skill_ids.clear();
         self.composer.client_user_message_id = None;
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -6343,6 +6477,8 @@ impl App for NativeApp {
                         self.skill_editor.reset();
                         self.composer.skill_ids.clear();
                         self.composer.pending_skill_ids = None;
+                        self.composer.pending_auto_compaction = None;
+                        self.composer.auto_compaction.reset();
                     }
                     let failed_queue_get_target =
                         if matches!(state, ConnectionState::Failed(_) | ConnectionState::Stopped) {
@@ -6737,8 +6873,10 @@ impl App for NativeApp {
                         continue;
                     }
                     self.composer.sending = false;
+                    let pending_compaction = self.composer.pending_auto_compaction.take();
                     match result {
                         Ok((turn_id, deduplicated)) => {
+                            self.composer.auto_compaction.discard_consumed();
                             self.composer.error = None;
                             self.composer.input.clear();
                             self.composer.pending_send = None;
@@ -6768,6 +6906,12 @@ impl App for NativeApp {
                         Err(message) => {
                             self.composer.pending_skill_ids = None;
                             let kind = classify_turn_start_error(&message);
+                            match (kind, pending_compaction) {
+                                (TurnStartErrorKind::Rejected, Some((policy, stamp))) => {
+                                    self.composer.auto_compaction.restore(policy, stamp)
+                                }
+                                _ => self.composer.auto_compaction.discard_consumed(),
+                            }
                             self.composer.error = Some(turn_start_error_text(kind).to_owned());
                         }
                     }
@@ -6819,8 +6963,10 @@ impl App for NativeApp {
                     }
                     self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
                     self.composer.sending = false;
+                    let pending_compaction = self.composer.pending_auto_compaction.take();
                     match result {
                         Ok(addition) => {
+                            self.composer.auto_compaction.discard_consumed();
                             self.composer.error = if addition.deduplicated {
                                 Some("已复用现有排队消息".into())
                             } else {
@@ -6835,6 +6981,14 @@ impl App for NativeApp {
                         }
                         Err(error) => {
                             self.composer.pending_skill_ids = None;
+                            let rejected =
+                                matches!(error.code, Some(-32602 | -32003 | -32004 | -32005));
+                            match (rejected, pending_compaction) {
+                                (true, Some((policy, stamp))) => {
+                                    self.composer.auto_compaction.restore(policy, stamp)
+                                }
+                                _ => self.composer.auto_compaction.discard_consumed(),
+                            }
                             self.composer.error = Some(queue_add_error_text(&error).to_owned());
                             if matches!(
                                 error.code,
@@ -7553,6 +7707,10 @@ impl App for NativeApp {
                     let previous =
                         std::mem::replace(&mut self.capability_state, CapabilityState::Idle);
                     self.capability_state = apply_capability_read(previous, config, tools);
+                    if let CapabilityState::Loaded { snapshot, .. } = &self.capability_state {
+                        let defaults = snapshot.config.as_ref().and_then(compaction_defaults);
+                        self.composer.auto_compaction.sync_defaults(defaults);
+                    }
                 }
                 UiEvent::UsageRead {
                     generation,
@@ -7648,6 +7806,9 @@ impl App for NativeApp {
                 } else if !input.trim().is_empty() && !self.composer.sending {
                     let submitted_skills = self.composer.skill_ids.clone();
                     self.composer.pending_skill_ids = Some(submitted_skills.clone());
+                    let submitted_compaction = self.composer.auto_compaction.take();
+                    self.composer.pending_auto_compaction = submitted_compaction;
+                    let auto_compaction = submitted_compaction.map(|(policy, _)| policy);
                     self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
                     let request_id = self.queue_add_request_id;
                     self.composer.sending = true;
@@ -7663,6 +7824,7 @@ impl App for NativeApp {
                             input: input.clone(),
                             client_user_message_id,
                             skill_ids: submitted_skills.clone(),
+                            auto_compaction,
                             request_id,
                         }
                     } else {
@@ -7672,12 +7834,17 @@ impl App for NativeApp {
                             input: input.clone(),
                             client_user_message_id,
                             skill_ids: submitted_skills.clone(),
+                            auto_compaction,
                             request_id: self.request_id,
                         }
                     };
                     if self.commands.try_send(command).is_err() {
                         self.composer.sending = false;
                         self.composer.pending_skill_ids = None;
+                        if let Some((policy, stamp)) = self.composer.pending_auto_compaction.take()
+                        {
+                            self.composer.auto_compaction.restore(policy, stamp);
+                        }
                         self.composer.pending_send = Some(input);
                         self.composer.error =
                             Some("发送失败：Harness 宿主已关闭，请重新连接".into());
@@ -7760,6 +7927,11 @@ impl App for NativeApp {
         let mut skills_action = skills::PanelAction::None;
         let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
+        if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
+            && ui.is_dialog_open("auto-compaction")
+        {
+            ui.close_dialog("auto-compaction");
+        }
         if self.queue_remove_target.is_none() && ui.is_dialog_open("queue-remove") {
             ui.close_dialog("queue-remove");
         }
@@ -8757,6 +8929,15 @@ impl App for NativeApp {
             && matches!(self.capability_state, CapabilityState::Idle)
         {
             refresh_capabilities = true;
+        }
+        if self.selected_thread.is_some()
+            && matches!(self.state, ConnectionState::Ready)
+            && matches!(self.capability_state, CapabilityState::Idle)
+        {
+            refresh_capabilities = true;
+        }
+        if ui.is_dialog_open("auto-compaction") {
+            render_auto_compaction_dialog(ui, &mut self.composer.auto_compaction);
         }
         if matches!(self.view, WorkbenchView::Context)
             && matches!(self.state, ConnectionState::Ready)

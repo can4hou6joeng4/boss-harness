@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use crate::auto_compaction::CompactionOverride;
 use crate::{RpcError, valid_display_text};
 
 const MAX_QUEUE_ID_CHARS: usize = 200;
@@ -20,6 +21,7 @@ pub(super) fn queue_add_params(
     input: &str,
     client_user_message_id: &str,
     skill_ids: &[String],
+    auto_compaction: Option<CompactionOverride>,
 ) -> Value {
     let mut params = serde_json::json!({
         "threadId": thread_id,
@@ -28,6 +30,9 @@ pub(super) fn queue_add_params(
     });
     if !skill_ids.is_empty() {
         params["skillIds"] = serde_json::json!(skill_ids);
+    }
+    if let Some(policy) = auto_compaction {
+        params["autoCompaction"] = policy.to_json();
     }
     params
 }
@@ -139,12 +144,21 @@ mod tests {
     #[test]
     fn params_carry_only_safe_follow_up_fields() {
         assert_eq!(
-            queue_add_params("thread-1", "hello", "n1", &[]),
+            queue_add_params("thread-1", "hello", "n1", &[], None),
             json!({"threadId":"thread-1","input":"hello","clientUserMessageId":"n1"})
         );
         assert_eq!(
-            queue_add_params("thread-1", "hello", "n1", &["a".to_owned()]),
+            queue_add_params("thread-1", "hello", "n1", &["a".to_owned()], None),
             json!({"threadId":"thread-1","input":"hello","clientUserMessageId":"n1","skillIds":["a"]})
+        );
+        let policy = CompactionOverride {
+            enabled: true,
+            trigger_percent: 80,
+            keep_recent_tokens: 20000,
+        };
+        assert_eq!(
+            queue_add_params("thread-1", "hello", "n1", &[], Some(policy)),
+            json!({"threadId":"thread-1","input":"hello","clientUserMessageId":"n1","autoCompaction":{"enabled":true,"triggerPercent":80,"keepRecentTokens":20000}})
         );
     }
 
