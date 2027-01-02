@@ -24,6 +24,7 @@ mod context_panel;
 mod export_preview;
 mod instructions;
 mod instructions_write;
+mod model_switch;
 mod queue;
 mod queue_add;
 mod queue_get;
@@ -114,6 +115,13 @@ use instructions_write::{
     accepts_instructions_write, instructions_can_save, instructions_content_bytes_ok,
     instructions_editable, instructions_write_error_text, instructions_write_params,
     instructions_write_should_refresh, parse_instructions_write_response,
+};
+use model_switch::{
+    MODEL_BUSY, MODEL_READ_FAILED, ModelCatalog, ModelDescriptor, ModelSwitchReceipt,
+    accepts_model_catalog, accepts_model_set, model_error_text, model_list_error_text,
+    model_list_params, model_result_definite, model_should_refresh, parse_current_thread_model,
+    parse_model_list, parse_thread_model_set_response, parse_thread_model_updated,
+    thread_model_set_params, thread_model_set_params_valid,
 };
 use queue::{
     QueueSnapshot, QueueStatus, accepts_queue_event, parse_queue_snapshot,
@@ -487,6 +495,8 @@ struct DetailItem {
 struct ThreadDetail {
     id: String,
     title: String,
+    provider: Option<String>,
+    model: Option<String>,
     items: Vec<DetailItem>,
     truncated: bool,
     snapshot_id: String,
@@ -631,6 +641,20 @@ enum ReasoningState {
     Loaded {
         settings: ReasoningSettings,
         busy: bool,
+        error: Option<String>,
+        uncertain: bool,
+    },
+    Failed(String),
+}
+
+enum ModelState {
+    Idle,
+    Loading,
+    Loaded {
+        models: Vec<ModelDescriptor>,
+        current: Option<(String, String)>,
+        busy: bool,
+        pending: Option<(String, String)>,
         error: Option<String>,
         uncertain: bool,
     },
@@ -811,6 +835,18 @@ enum WorkerCommand {
         generation: u64,
         thread_id: String,
         effort: Option<String>,
+        request_id: u64,
+    },
+    ReadModelList {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+    },
+    SetThreadModel {
+        generation: u64,
+        thread_id: String,
+        provider: String,
+        model: String,
         request_id: u64,
     },
     ReadCompactPlan {
@@ -1147,6 +1183,26 @@ enum UiEvent {
         request_id: u64,
         result: Result<ReasoningReceipt, RpcError>,
     },
+    ModelListRead {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<ModelCatalog, RpcError>,
+    },
+    ThreadModelSet {
+        generation: u64,
+        thread_id: String,
+        provider: String,
+        model: String,
+        request_id: u64,
+        result: Result<ModelSwitchReceipt, RpcError>,
+    },
+    ThreadModelUpdated {
+        generation: u64,
+        thread_id: String,
+        provider: String,
+        model: String,
+    },
     CompactPlanRead {
         generation: u64,
         thread_id: String,
@@ -1251,6 +1307,7 @@ struct HarnessProcess {
     pending_stream_event: Option<UiEvent>,
     approval_notice_events: VecDeque<ApprovalNotifyEvent>,
     approval_requests: VecDeque<ApprovalRequest>,
+    model_updated_events: VecDeque<(String, String, String)>,
     approval_timeout_seconds: f64,
     session_branch_summary_read: bool,
     thread_export: bool,
@@ -1673,6 +1730,7 @@ impl HarnessProcess {
             pending_stream_event: None,
             approval_notice_events: VecDeque::new(),
             approval_requests: VecDeque::new(),
+            model_updated_events: VecDeque::new(),
             approval_timeout_seconds: approval_desk::DEFAULT_APPROVAL_TIMEOUT_SECONDS,
             session_branch_summary_read: false,
             thread_export: false,
@@ -2112,6 +2170,27 @@ impl HarnessProcess {
         parse_reasoning_set_response(&response, thread_id, effort).map_err(RpcError::from)
     }
 
+    fn read_model_list(&mut self) -> Result<ModelCatalog, RpcError> {
+        let response =
+            self.request_with_error("model/list", model_list_params(), REQUEST_TIMEOUT)?;
+        parse_model_list(&response).map_err(RpcError::from)
+    }
+
+    fn set_thread_model(
+        &mut self,
+        thread_id: &str,
+        provider: &str,
+        model: &str,
+    ) -> Result<ModelSwitchReceipt, RpcError> {
+        let response = self.request_with_error(
+            "thread/model/set",
+            thread_model_set_params(thread_id, provider, model),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_model_set_response(&response, thread_id, provider, model)
+            .map_err(RpcError::from)
+    }
+
     fn read_compact_plan(&mut self, thread_id: &str) -> Result<CompactionPlan, RpcError> {
         let response = self.request_with_error(
             "context/compact/plan",
@@ -2301,10 +2380,13 @@ impl HarnessProcess {
             json!({"threadId":thread_id,"excludeTurns":true,"snapshot":true}),
         )?;
         let (title, snapshot_id, item_count) = parse_snapshot_header(&response, thread_id)?;
+        let (provider, model) = parse_current_thread_model(&response, thread_id)?;
         let page = self.read_thread_page(thread_id, &snapshot_id, None)?;
         let mut detail = ThreadDetail {
             id: thread_id.to_owned(),
             title,
+            provider,
+            model,
             items: Vec::new(),
             truncated: false,
             snapshot_id,
@@ -2385,6 +2467,13 @@ impl HarnessProcess {
                                 self.stream_reconcile_pending = true;
                             }
                             enqueue_turn_event(&mut self.turn_events, event);
+                        }
+                    }
+                    if method == Some("thread/model/updated") {
+                        if let Some(event) = parse_thread_model_updated(&frame) {
+                            if !self.model_updated_events.contains(&event) {
+                                self.model_updated_events.push_back(event);
+                            }
                         }
                     }
                     if method == Some("approval/requested") {
@@ -2856,6 +2945,8 @@ fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDet
     Ok(ThreadDetail {
         id: id.to_owned(),
         title,
+        provider: None,
+        model: None,
         items: projected,
         truncated,
         snapshot_id: String::new(),
@@ -2904,8 +2995,10 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
             | "item/completed"
             | "approval/requested"
             | "approval/decided"
+            | "thread/model/updated"
     );
     let approval_notification = matches!(method, "approval/requested" | "approval/decided");
+    let model_notification = method == "thread/model/updated";
     let turn_notification = matches!(
         method,
         "turn/started" | "turn/completed" | "thread/updated" | "session/error"
@@ -2923,6 +3016,7 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
         && !queue_notification
         && !stream_notification
         && !approval_notification
+        && !model_notification
     {
         return Err("Harness 返回无效 JSON-RPC 通知参数".into());
     }
@@ -2930,7 +3024,8 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
         && ((!turn_notification
             && !queue_notification
             && !stream_notification
-            && !approval_notification)
+            && !approval_notification
+            && !model_notification)
             || frame.get("params").is_some_and(Value::is_object)))
 }
 
@@ -3071,6 +3166,7 @@ fn read_frames(
                             | "item/completed"
                             | "approval/requested"
                             | "approval/decided"
+                            | "thread/model/updated"
                     )
                 ) && (frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
                     || frame.get("id").is_some()
@@ -3230,6 +3326,51 @@ fn forward_approval_notice_events(
             Ok(()) => {}
             Err(mpsc::TrySendError::Full(UiEvent::ApprovalNotice { event, .. })) => {
                 process.approval_notice_events.push_front(event);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
+fn forward_model_updated_events(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.model_updated_events.len();
+    for _ in 0..pending {
+        let Some((thread_id, provider, model)) = process.model_updated_events.pop_front() else {
+            break;
+        };
+        let ui_event = UiEvent::ThreadModelUpdated {
+            generation,
+            thread_id: thread_id.clone(),
+            provider: provider.clone(),
+            model: model.clone(),
+        };
+        match events.try_send(ui_event) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::ThreadModelUpdated {
+                thread_id,
+                provider,
+                model,
+                ..
+            })) => {
+                process
+                    .model_updated_events
+                    .push_front((thread_id, provider, model));
                 if let Some(waker) = waker {
                     waker.wake();
                 }
@@ -3439,6 +3580,11 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     {
                         connection_error = Some(error);
                     }
+                    if let Err(error) =
+                        forward_model_updated_events(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
                     if let Some(event) = child.pending_stream_event.take() {
                         match events.try_send(event) {
                             Ok(()) => {}
@@ -3533,10 +3679,14 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                             .err();
                     let request_error =
                         forward_approval_requests(child, generation, &events, waker.as_ref()).err();
+                    let model_error =
+                        forward_model_updated_events(child, generation, &events, waker.as_ref())
+                            .err();
                     if let Some(error) = turn_error
                         .or(stream_error)
                         .or(notice_error)
                         .or(request_error)
+                        .or(model_error)
                     {
                         process.take();
                         let _ = events.try_send(UiEvent::State {
@@ -3690,7 +3840,14 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                             forward_turn_events(child, generation, &events, waker.as_ref()).err();
                         let stream_error =
                             forward_stream_events(child, generation, &events, waker.as_ref()).err();
-                        if let Some(error) = turn_error.or(stream_error) {
+                        let model_error = forward_model_updated_events(
+                            child,
+                            generation,
+                            &events,
+                            waker.as_ref(),
+                        )
+                        .err();
+                        if let Some(error) = turn_error.or(stream_error).or(model_error) {
                             process.take();
                             let _ = events.try_send(UiEvent::State {
                                 generation,
@@ -3949,10 +4106,18 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                                 waker.as_ref(),
                             )
                             .err();
+                            let model_error = forward_model_updated_events(
+                                child,
+                                generation,
+                                &events,
+                                waker.as_ref(),
+                            )
+                            .err();
                             if let Some(error) = turn_error
                                 .or(stream_error)
                                 .or(notice_error)
                                 .or(request_error)
+                                .or(model_error)
                             {
                                 process.take();
                                 let _ = events.try_send(UiEvent::State {
@@ -4484,6 +4649,52 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     let _ = events.send(UiEvent::ReasoningSet {
                         generation,
                         thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadModelList {
+                generation: requested,
+                thread_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message(MODEL_READ_FAILED))
+                        .and_then(|child| child.read_model_list());
+                    let _ = events.send(UiEvent::ModelListRead {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::SetThreadModel {
+                generation: requested,
+                thread_id,
+                provider,
+                model,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message("Harness 宿主不可用"))
+                        .and_then(|child| child.set_thread_model(&thread_id, &provider, &model));
+                    let _ = events.send(UiEvent::ThreadModelSet {
+                        generation,
+                        thread_id,
+                        provider,
+                        model,
                         request_id,
                         result,
                     });
@@ -5321,6 +5532,137 @@ fn render_reasoning_dialog(ui: &mut Ui<'_>, state: &ReasoningState) -> Reasoning
     });
     if shown.is_none() && ui.dialog_dismissed("reasoning") {
         action = ReasoningAction::Close;
+    }
+    action
+}
+
+enum ModelAction {
+    None,
+    Close,
+    Reload,
+    Select(String, String),
+}
+
+fn render_model_dialog(ui: &mut Ui<'_>, state: &ModelState) -> ModelAction {
+    let mut action = ModelAction::None;
+    let shown = ui.dialog("model").title("会话模型线路").children(|ui| {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .children(|ui| {
+                let close_button = ui.button("关闭").aria_label("关闭会话模型线路").response();
+                ui.focus_on_open(&close_button);
+                if close_button.clicked() {
+                    ui.close_dialog("model");
+                    action = ModelAction::Close;
+                }
+            });
+        match state {
+            ModelState::Idle | ModelState::Loading => {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在读取模型线路…");
+                });
+            }
+            ModelState::Failed(message) => {
+                ui.alert(message.as_str()).danger().title("读取失败");
+                if ui
+                    .button("重新读取")
+                    .aria_label("重新读取模型线路")
+                    .clicked()
+                {
+                    action = ModelAction::Reload;
+                }
+            }
+            ModelState::Loaded {
+                models,
+                current,
+                busy,
+                pending,
+                error,
+                uncertain,
+            } => {
+                if let Some((provider, model)) = current {
+                    ui.text(format!("当前线路：{provider} · {model}"));
+                } else {
+                    ui.text("当前线路：未记录");
+                }
+                if let Some(message) = error {
+                    ui.alert(message.as_str()).danger();
+                }
+                if *uncertain {
+                    ui.text("上次切换结果未确认；请重新读取核对后再操作。");
+                    if ui
+                        .button("重新读取")
+                        .aria_label("重新读取模型线路")
+                        .clicked()
+                    {
+                        action = ModelAction::Reload;
+                    }
+                } else {
+                    let available: Vec<&ModelDescriptor> = models
+                        .iter()
+                        .filter(|entry| entry.configured && entry.available)
+                        .collect();
+                    if available.is_empty() {
+                        ui.text("没有可用模型线路。");
+                    } else {
+                        for entry in available {
+                            let selected = current.as_ref().is_some_and(|(provider, model)| {
+                                provider == &entry.provider && model == &entry.id
+                            });
+                            let label = format!("{} · {}", entry.provider, entry.id);
+                            let button = ui.button(label.as_str());
+                            let button = if selected { button.primary() } else { button };
+                            let detail = entry
+                                .capabilities
+                                .as_ref()
+                                .map(|capabilities| {
+                                    format!(
+                                        "上下文 {} · 输出 {}{}",
+                                        capabilities.context_window,
+                                        capabilities.max_output_tokens,
+                                        if capabilities.capacity_is_estimate {
+                                            "（估算）"
+                                        } else {
+                                            ""
+                                        }
+                                    )
+                                })
+                                .unwrap_or_default();
+                            let aria = if detail.is_empty() {
+                                format!("切换到模型线路 {}", label)
+                            } else {
+                                format!("切换到模型线路 {}（{detail}）", label)
+                            };
+                            if button
+                                .aria_label(aria)
+                                .disabled(*busy || selected)
+                                .clicked()
+                            {
+                                action =
+                                    ModelAction::Select(entry.provider.clone(), entry.id.clone());
+                            }
+                        }
+                    }
+                    if *busy {
+                        let label = pending
+                            .as_ref()
+                            .map(|(provider, model)| format!("正在切换到 {provider} · {model}…"))
+                            .unwrap_or_else(|| "正在切换…".to_owned());
+                        ui.row().gap(8).children(|ui| {
+                            ui.spinner();
+                            ui.text(label.as_str());
+                        });
+                    }
+                }
+            }
+        }
+    });
+    if shown.is_none() && ui.dialog_dismissed("model") {
+        action = ModelAction::Close;
     }
     action
 }
@@ -7138,6 +7480,7 @@ fn render_detail(
     respond: &mut Option<(String, bool)>,
     composer: Option<&mut ComposerState>,
     reasoning_request: &mut bool,
+    model_request: &mut bool,
     skill_choices: Option<&[(String, String)]>,
     skill_selection_valid: bool,
     archive: Option<(&mut Option<String>, bool)>,
@@ -7329,6 +7672,15 @@ fn render_detail(
                         *reasoning_request = true;
                     }
                     if ui
+                        .button("模型线路")
+                        .aria_label("切换会话模型线路")
+                        .disabled(composer.sending)
+                        .clicked()
+                    {
+                        ui.open_dialog("model");
+                        *model_request = true;
+                    }
+                    if ui
                         .button("自动压缩覆盖")
                         .aria_label("设置下一回合自动压缩覆盖")
                         .disabled(composer.sending)
@@ -7505,6 +7857,9 @@ struct NativeApp {
     reasoning_state: ReasoningState,
     reasoning_request_id: u64,
     reasoning_dialog_open: bool,
+    model_state: ModelState,
+    model_request_id: u64,
+    model_current: Option<(String, String)>,
     compact_plan_state: CompactPlanState,
     compact_plan_request_id: u64,
     compaction_start_target: Option<CompactionStartTarget>,
@@ -7669,6 +8024,9 @@ impl NativeApp {
             reasoning_state: ReasoningState::Idle,
             reasoning_request_id: 0,
             reasoning_dialog_open: false,
+            model_state: ModelState::Idle,
+            model_request_id: 0,
+            model_current: None,
             compact_plan_state: CompactPlanState::Idle,
             compact_plan_request_id: 0,
             compaction_start_target: None,
@@ -7799,6 +8157,7 @@ impl NativeApp {
         self.reset_compaction_control();
         self.reset_context_edit();
         self.reset_reasoning();
+        self.reset_model_switch();
         self.usage_state = UsageState::Idle;
         self.stream_drafts.clear();
         self.notice_book.clear();
@@ -7845,6 +8204,7 @@ impl NativeApp {
         self.reset_compaction_control();
         self.reset_context_edit();
         self.reset_reasoning();
+        self.reset_model_switch();
         self.reset_usage();
         self.reset_export();
         self.reset_compaction_job();
@@ -7953,6 +8313,12 @@ impl NativeApp {
         self.reasoning_request_id = self.reasoning_request_id.wrapping_add(1);
         self.reasoning_state = ReasoningState::Idle;
         self.reasoning_dialog_open = false;
+    }
+
+    fn reset_model_switch(&mut self) {
+        self.model_request_id = self.model_request_id.wrapping_add(1);
+        self.model_state = ModelState::Idle;
+        self.model_current = None;
     }
 
     fn reset_compact_plan(&mut self) {
@@ -8275,11 +8641,18 @@ impl App for NativeApp {
                         && self.selected_thread.as_deref() == Some(&thread_id)
                     {
                         self.detail = match result {
-                            Ok(detail) => DetailState::Loaded {
-                                detail,
-                                loading_more: false,
-                                error: None,
-                            },
+                            Ok(detail) => {
+                                self.model_current = detail
+                                    .provider
+                                    .as_ref()
+                                    .zip(detail.model.as_ref())
+                                    .map(|(provider, model)| (provider.clone(), model.clone()));
+                                DetailState::Loaded {
+                                    detail,
+                                    loading_more: false,
+                                    error: None,
+                                }
+                            }
                             Err(error) => DetailState::Failed(error),
                         };
                     }
@@ -9824,6 +10197,173 @@ impl App for NativeApp {
                         });
                     }
                 }
+                UiEvent::ModelListRead {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_model_catalog(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.model_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.model_state = match result {
+                        Ok(catalog) => ModelState::Loaded {
+                            models: catalog.models,
+                            current: self.model_current.clone(),
+                            busy: false,
+                            pending: None,
+                            error: None,
+                            uncertain: false,
+                        },
+                        Err(error) => {
+                            ModelState::Failed(model_list_error_text(error.code).to_owned())
+                        }
+                    };
+                }
+                UiEvent::ThreadModelSet {
+                    generation,
+                    thread_id,
+                    provider,
+                    model,
+                    request_id,
+                    result,
+                } => {
+                    let expected = match &self.model_state {
+                        ModelState::Loaded {
+                            busy: true,
+                            pending: Some((expected_provider, expected_model)),
+                            ..
+                        } => Some((expected_provider.clone(), expected_model.clone())),
+                        _ => None,
+                    };
+                    let Some((expected_provider, expected_model)) = expected else {
+                        continue;
+                    };
+                    if !accepts_model_set(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.model_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &provider,
+                        &model,
+                        &expected_provider,
+                        &expected_model,
+                    ) {
+                        continue;
+                    }
+                    let confirmed = result.is_ok();
+                    let definite_failure =
+                        matches!(&result, Err(error) if model_result_definite(error));
+                    let refresh = model_should_refresh(&result);
+                    let error = match &result {
+                        Ok(_) => None,
+                        Err(error) => Some(model_error_text(error).to_owned()),
+                    };
+                    if let Ok(receipt) = &result {
+                        self.model_current =
+                            Some((receipt.provider.clone(), receipt.model.clone()));
+                        if let DetailState::Loaded { detail, .. } = &mut self.detail {
+                            if detail.id == receipt.thread_id {
+                                detail.provider = Some(receipt.provider.clone());
+                                detail.model = Some(receipt.model.clone());
+                            }
+                        }
+                    }
+                    let updated_current = self.model_current.clone();
+                    if let ModelState::Loaded {
+                        current,
+                        busy,
+                        pending,
+                        error: state_error,
+                        uncertain,
+                        ..
+                    } = &mut self.model_state
+                    {
+                        *busy = false;
+                        *pending = None;
+                        *state_error = error;
+                        if let Some(updated) = &updated_current {
+                            *current = Some(updated.clone());
+                        }
+                        if !confirmed && !definite_failure {
+                            *uncertain = true;
+                        }
+                    }
+                    if confirmed {
+                        self.reasoning_request_id = self.reasoning_request_id.wrapping_add(1);
+                        self.reasoning_state = ReasoningState::Loading;
+                        let _ = self.commands.try_send(WorkerCommand::ReadReasoning {
+                            generation: self.generation,
+                            thread_id: thread_id.clone(),
+                            request_id: self.reasoning_request_id,
+                        });
+                    }
+                    if refresh {
+                        self.model_request_id = self.model_request_id.wrapping_add(1);
+                        let request_id = self.model_request_id;
+                        if let ModelState::Loaded {
+                            busy,
+                            pending,
+                            error,
+                            uncertain,
+                            current,
+                            ..
+                        } = &mut self.model_state
+                        {
+                            *current = self.model_current.clone();
+                            if confirmed || definite_failure {
+                                *busy = false;
+                                *pending = None;
+                                if *uncertain {
+                                    *error = None;
+                                }
+                            }
+                        }
+                        if self
+                            .commands
+                            .try_send(WorkerCommand::ReadModelList {
+                                generation: self.generation,
+                                thread_id,
+                                request_id,
+                            })
+                            .is_err()
+                        {
+                            self.model_state = ModelState::Failed(MODEL_READ_FAILED.to_owned());
+                        }
+                    }
+                }
+                UiEvent::ThreadModelUpdated {
+                    generation,
+                    thread_id,
+                    provider,
+                    model,
+                } => {
+                    if generation != self.generation
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() == Some(thread_id.as_str()) {
+                        self.model_current = Some((provider, model));
+                        if let ModelState::Loaded {
+                            current,
+                            busy: false,
+                            ..
+                        } = &mut self.model_state
+                        {
+                            *current = self.model_current.clone();
+                        }
+                    }
+                }
                 UiEvent::ContextEditRead {
                     generation,
                     thread_id,
@@ -10117,6 +10657,7 @@ impl App for NativeApp {
         let mut start_queue_retry: Option<QueueRetryTarget> = None;
         let mut refresh_approvals = false;
         let mut reasoning_request = false;
+        let mut model_request = false;
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_context = false;
@@ -10143,6 +10684,11 @@ impl App for NativeApp {
             && ui.is_dialog_open("reasoning")
         {
             ui.close_dialog("reasoning");
+        }
+        if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
+            && ui.is_dialog_open("model")
+        {
+            ui.close_dialog("model");
         }
         if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
             && ui.is_dialog_open("auto-compaction")
@@ -10330,6 +10876,7 @@ impl App for NativeApp {
                                     _ => None,
                                 },
                                 &mut reasoning_request,
+                                &mut model_request,
                                 skill_choices.as_deref(),
                                 skill_selection_valid,
                                 match self.detail {
@@ -11439,6 +11986,65 @@ impl App for NativeApp {
                 }
             }
         }
+        if ui.is_dialog_open("model") {
+            match render_model_dialog(ui, &self.model_state) {
+                ModelAction::None => {}
+                ModelAction::Close => {
+                    ui.close_dialog("model");
+                }
+                ModelAction::Reload => model_request = true,
+                ModelAction::Select(provider, model) => {
+                    if let (
+                        Some(thread_id),
+                        ModelState::Loaded {
+                            busy: false,
+                            uncertain: false,
+                            pending: None,
+                            ..
+                        },
+                    ) = (self.selected_thread.clone(), &self.model_state)
+                    {
+                        if thread_model_set_params_valid(&thread_id, &provider, &model) {
+                            self.model_request_id = self.model_request_id.wrapping_add(1);
+                            if let ModelState::Loaded {
+                                busy,
+                                pending,
+                                error,
+                                ..
+                            } = &mut self.model_state
+                            {
+                                *busy = true;
+                                *pending = Some((provider.clone(), model.clone()));
+                                *error = None;
+                            }
+                            if self
+                                .commands
+                                .try_send(WorkerCommand::SetThreadModel {
+                                    generation: self.generation,
+                                    thread_id,
+                                    provider,
+                                    model,
+                                    request_id: self.model_request_id,
+                                })
+                                .is_err()
+                            {
+                                if let ModelState::Loaded {
+                                    busy,
+                                    pending,
+                                    error,
+                                    ..
+                                } = &mut self.model_state
+                                {
+                                    *busy = false;
+                                    *pending = None;
+                                    *error = Some(MODEL_BUSY.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if ui.is_dialog_open("auto-compaction") {
             render_auto_compaction_dialog(ui, &mut self.composer.auto_compaction);
         }
@@ -11543,6 +12149,41 @@ impl App for NativeApp {
                     .is_err()
                 {
                     self.reasoning_state = ReasoningState::Failed(REASONING_READ_FAILED.to_owned());
+                }
+            }
+        }
+        if model_request && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                let reload = match &self.model_state {
+                    ModelState::Loading => false,
+                    ModelState::Loaded {
+                        busy: true,
+                        uncertain: false,
+                        ..
+                    } => false,
+                    _ => true,
+                };
+                if reload {
+                    self.model_request_id = self.model_request_id.wrapping_add(1);
+                    if let ModelState::Loaded {
+                        error, uncertain, ..
+                    } = &mut self.model_state
+                    {
+                        *error = None;
+                        *uncertain = false;
+                    }
+                    self.model_state = ModelState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadModelList {
+                            generation: self.generation,
+                            thread_id,
+                            request_id: self.model_request_id,
+                        })
+                        .is_err()
+                    {
+                        self.model_state = ModelState::Failed(MODEL_READ_FAILED.to_owned());
+                    }
                 }
             }
         }
@@ -13476,6 +14117,8 @@ mod tests {
         let mut detail = ThreadDetail {
             id: "thread-1".into(),
             title: "title".into(),
+            provider: None,
+            model: None,
             items: vec![],
             truncated: false,
             snapshot_id: "0123456789abcdef0123456789abcdef".into(),
@@ -13555,6 +14198,42 @@ mod tests {
             }))
             .unwrap()
         );
+    }
+
+    #[test]
+    fn model_updated_notifications_require_object_params_and_ignore_malformed() {
+        assert!(
+            is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"thread/model/updated",
+                "params":{"threadId":"t1","provider":"openai","model":"gpt-5"}
+            }))
+            .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({"jsonrpc":"2.0","method":"thread/model/updated"}))
+                .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"thread/model/updated",
+                "params":"nope"
+            }))
+            .unwrap()
+        );
+        assert!(
+            parse_thread_model_updated(&json!({
+                "params":{"threadId":"t1","provider":"openai","model":"gpt-5"}
+            })) == Some(("t1".into(), "openai".into(), "gpt-5".into()))
+        );
+        assert!(
+            parse_thread_model_updated(&json!({
+                "params":{"threadId":"t1","provider":"bad provider","model":"gpt-5"}
+            }))
+            .is_none()
+        );
+        assert!(parse_thread_model_updated(&json!({"params":{}})).is_none());
     }
 }
 
