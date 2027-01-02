@@ -38,6 +38,7 @@ mod queue_steer;
 mod queue_update;
 mod reasoning;
 mod recovery;
+mod request_snapshots;
 mod runtime_resources;
 mod skill_write;
 mod skills;
@@ -196,6 +197,11 @@ use recovery::{
     RECOVERY_BUSY, RecoveryView, accepts_recovery_read, candidate_display_title,
     candidate_reason_code, parse_recovery_list, recovery_error_text,
 };
+use request_snapshots::{
+    RequestSnapshotScanView, SNAPSHOT_BUSY, SNAPSHOT_FAILED, accepts_snapshot_read,
+    format_snapshot_age, format_storage_bytes, parse_request_snapshot_scan, short_snapshot_id,
+    snapshot_error_text, snapshot_usage_label, snapshot_usage_state_label,
+};
 use runtime_resources::{
     RESOURCES_BUSY, RuntimeResourcesView, accepts_runtime_resources_read, duration_text,
     owner_kind_label, owner_state_label, parse_runtime_resources, resources_error_text,
@@ -297,6 +303,7 @@ enum WorkbenchView {
     ConnectionReport,
     LeafState,
     BranchEndpoints,
+    RequestSnapshots,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -633,6 +640,14 @@ enum BranchEndpointsState {
     Idle,
     Loading,
     Loaded(BranchEndpointsView),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum RequestSnapshotsState {
+    Idle,
+    Loading,
+    Loaded(RequestSnapshotScanView),
     Failed(String),
 }
 
@@ -1130,6 +1145,10 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    ReadRequestSnapshots {
+        generation: u64,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1424,6 +1443,11 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<BranchEndpointsView, String>,
+    },
+    RequestSnapshotsRead {
+        generation: u64,
+        request_id: u64,
+        result: Result<RequestSnapshotScanView, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -2650,6 +2674,13 @@ impl HarnessProcess {
             .request_with_error("connection/read", json!({}), REQUEST_TIMEOUT)
             .map_err(|error| connection_error_text(&error).to_owned())?;
         parse_connection_report(&response)
+    }
+
+    fn read_request_snapshots(&mut self) -> Result<RequestSnapshotScanView, String> {
+        let response = self
+            .request_with_error("storage/requestSnapshots/read", json!({}), REQUEST_TIMEOUT)
+            .map_err(|error| snapshot_error_text(&error).to_owned())?;
+        parse_request_snapshot_scan(&response)
     }
 
     fn read_leaf_state(&mut self, thread_id: &str) -> Result<LeafStateView, String> {
@@ -5526,6 +5557,25 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     let _ = events.send(UiEvent::BranchEndpointsRead {
                         generation,
                         thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadRequestSnapshots {
+                generation: requested,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| SNAPSHOT_FAILED.to_owned())
+                        .and_then(|child| child.read_request_snapshots());
+                    let _ = events.send(UiEvent::RequestSnapshotsRead {
+                        generation,
                         request_id,
                         result,
                     });
@@ -8884,6 +8934,8 @@ struct NativeApp {
     leaf_request_id: u64,
     branch_endpoints_state: BranchEndpointsState,
     branch_endpoints_request_id: u64,
+    snapshots_state: RequestSnapshotsState,
+    snapshots_request_id: u64,
     session_branch_tree: bool,
     session_branch_views: bool,
     thread_export: bool,
@@ -9077,6 +9129,8 @@ impl NativeApp {
             leaf_request_id: 0,
             branch_endpoints_state: BranchEndpointsState::Idle,
             branch_endpoints_request_id: 0,
+            snapshots_state: RequestSnapshotsState::Idle,
+            snapshots_request_id: 0,
             session_branch_tree: false,
             session_branch_views: false,
             thread_export: false,
@@ -9146,6 +9200,11 @@ impl NativeApp {
         self.connection_state = ConnectionReportState::Idle;
     }
 
+    fn reset_request_snapshots(&mut self) {
+        self.snapshots_request_id = self.snapshots_request_id.wrapping_add(1);
+        self.snapshots_state = RequestSnapshotsState::Idle;
+    }
+
     fn reset_leaf_state(&mut self) {
         self.leaf_request_id = self.leaf_request_id.wrapping_add(1);
         self.leaf_state = LeafStateState::Idle;
@@ -9192,6 +9251,7 @@ impl NativeApp {
         self.reset_recovery();
         self.reset_runtime_resources();
         self.reset_connection_report();
+        self.reset_request_snapshots();
         self.reset_leaf_state();
         self.reset_branch_endpoints();
         self.reset_branch_summary();
@@ -9266,6 +9326,7 @@ impl NativeApp {
         self.reset_task_check();
         self.reset_recovery();
         self.reset_runtime_resources();
+        self.reset_request_snapshots();
         self.reset_leaf_state();
         self.reset_branch_endpoints();
         self.reset_branch_summary();
@@ -9754,6 +9815,7 @@ impl App for NativeApp {
                         self.reset_recovery();
                         self.reset_runtime_resources();
                         self.reset_connection_report();
+                        self.reset_request_snapshots();
                         self.reset_leaf_state();
                         self.reset_branch_endpoints();
                         self.session_leaf = false;
@@ -11407,6 +11469,24 @@ impl App for NativeApp {
                         Err(message) => BranchEndpointsState::Failed(message),
                     };
                 }
+                UiEvent::RequestSnapshotsRead {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_snapshot_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.snapshots_request_id,
+                    ) {
+                        continue;
+                    }
+                    self.snapshots_state = match result {
+                        Ok(view) => RequestSnapshotsState::Loaded(view),
+                        Err(message) => RequestSnapshotsState::Failed(message),
+                    };
+                }
                 UiEvent::UsageRead {
                     generation,
                     thread_id,
@@ -12413,6 +12493,7 @@ impl App for NativeApp {
         let mut refresh_connection = false;
         let mut refresh_leaf = false;
         let mut refresh_branch_endpoints = false;
+        let mut refresh_snapshots = false;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12575,6 +12656,7 @@ impl App for NativeApp {
                             (WorkbenchView::ConnectionReport, "连接报告"),
                             (WorkbenchView::LeafState, "分支位置"),
                             (WorkbenchView::BranchEndpoints, "分支端点"),
+                            (WorkbenchView::RequestSnapshots, "请求快照"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12802,6 +12884,11 @@ impl App for NativeApp {
                                     && self.session_branch_views,
                                 &self.branch_endpoints_state,
                                 &mut refresh_branch_endpoints,
+                            ),
+                            WorkbenchView::RequestSnapshots => render_request_snapshots_panel(
+                                ui,
+                                &self.snapshots_state,
+                                &mut refresh_snapshots,
                             ),
                         }
                     };
@@ -13714,6 +13801,27 @@ impl App for NativeApp {
                             BranchEndpointsState::Failed(BRANCHES_BUSY.to_owned());
                     }
                 }
+            }
+        }
+        if matches!(self.view, WorkbenchView::RequestSnapshots)
+            && matches!(self.state, ConnectionState::Ready)
+            && matches!(self.snapshots_state, RequestSnapshotsState::Idle)
+        {
+            refresh_snapshots = true;
+        }
+        if refresh_snapshots && !selection_changed {
+            self.snapshots_request_id = self.snapshots_request_id.wrapping_add(1);
+            let request_id = self.snapshots_request_id;
+            self.snapshots_state = RequestSnapshotsState::Loading;
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadRequestSnapshots {
+                    generation: self.generation,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.snapshots_state = RequestSnapshotsState::Failed(SNAPSHOT_BUSY.to_owned());
             }
         }
         match skills_action {
@@ -17074,6 +17182,77 @@ fn render_branch_endpoints_panel(
                         }
                         if !markers.is_empty() {
                             ui.text(markers.join(" · "));
+                        }
+                    });
+                }
+            });
+        }
+    }
+}
+
+fn render_request_snapshots_panel(
+    ui: &mut Ui<'_>,
+    state: &RequestSnapshotsState,
+    refresh: &mut bool,
+) {
+    ui.text("请求快照（只读，不清理任何文件）");
+    let busy = matches!(state, RequestSnapshotsState::Loading);
+    if ui
+        .button("刷新请求快照")
+        .aria_label("刷新请求快照")
+        .loading(busy)
+        .disabled(busy)
+        .clicked()
+        && !busy
+    {
+        *refresh = true;
+    }
+    match state {
+        RequestSnapshotsState::Idle => {
+            ui.text("尚未读取请求快照。");
+        }
+        RequestSnapshotsState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取请求快照…");
+            });
+        }
+        RequestSnapshotsState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("读取请求快照失败");
+        }
+        RequestSnapshotsState::Loaded(view) => {
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                ui.text(format!(
+                    "容量：{} · {}",
+                    snapshot_usage_label(&view.usage),
+                    snapshot_usage_state_label(&view.usage)
+                ));
+                ui.text(format!("候选：{} 个", view.candidate_count));
+                if view.candidates_truncated {
+                    ui.text(format!("仅列出前 {} 个候选", view.candidates.len()));
+                }
+                if view.reference_scan_incomplete {
+                    ui.text("会话引用扫描不完整，全部候选按受保护处理。");
+                }
+                if view.candidates.is_empty() {
+                    ui.text("没有可清理的候选");
+                }
+                for candidate in &view.candidates {
+                    ui.key(format!("snapshot-{}", candidate.id), |ui| {
+                        ui.text(format!(
+                            "{} · {} · {} 前",
+                            short_snapshot_id(&candidate.id),
+                            format_storage_bytes(candidate.bytes),
+                            format_snapshot_age(candidate.age_seconds)
+                        ));
+                        ui.text(format!(
+                            "引用：{} 个会话 · {} 个回合",
+                            candidate.referenced_thread_count, candidate.referenced_turn_count
+                        ));
+                        if candidate.protected {
+                            ui.text("受保护");
                         }
                     });
                 }
