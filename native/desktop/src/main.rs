@@ -34,6 +34,7 @@ mod queue_retry;
 mod queue_steer;
 mod queue_update;
 mod reasoning;
+mod recovery;
 mod skill_write;
 mod skills;
 mod stream;
@@ -175,6 +176,10 @@ use reasoning::{
     parse_reasoning_read, parse_reasoning_set_response, reasoning_error_text,
     reasoning_read_params, reasoning_set_params,
 };
+use recovery::{
+    RECOVERY_BUSY, RecoveryView, accepts_recovery_read, candidate_display_title,
+    candidate_reason_code, parse_recovery_list, recovery_error_text,
+};
 use stream::{StreamDelta, StreamState};
 use task_check::{
     TASK_CHECK_BUSY, TASK_CHECK_INVALID_ID, TaskCheck, TaskKind, accepts_task_check,
@@ -266,6 +271,7 @@ enum WorkbenchView {
     CompactionJob,
     Skills,
     Search,
+    Recovery,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -562,6 +568,14 @@ enum TaskCheckState {
     Idle,
     Loading,
     Loaded(TaskCheck),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum RecoveryState {
+    Idle,
+    Loading,
+    Loaded(RecoveryView),
     Failed(String),
 }
 
@@ -1037,6 +1051,10 @@ enum WorkerCommand {
         id: String,
         request_id: u64,
     },
+    ReadRecovery {
+        generation: u64,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1301,6 +1319,11 @@ enum UiEvent {
         id: String,
         request_id: u64,
         result: Result<TaskCheck, String>,
+    },
+    RecoveryRead {
+        generation: u64,
+        request_id: u64,
+        result: Result<RecoveryView, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -2497,6 +2520,13 @@ impl HarnessProcess {
             )
             .map_err(|error| task_check_error_text(&error).to_owned())?;
         parse_task_check(&response, thread_id, kind, id)
+    }
+
+    fn read_recovery(&mut self) -> Result<RecoveryView, String> {
+        let response = self
+            .request_with_error("recovery/list", json!({}), REQUEST_TIMEOUT)
+            .map_err(|error| recovery_error_text(&error).to_owned())?;
+        parse_recovery_list(&response)
     }
 
     fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
@@ -5219,6 +5249,25 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         thread_id,
                         kind,
                         id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadRecovery {
+                generation: requested,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| recovery::RECOVERY_FAILED.to_owned())
+                        .and_then(|child| child.read_recovery());
+                    let _ = events.send(UiEvent::RecoveryRead {
+                        generation,
                         request_id,
                         result,
                     });
@@ -8566,6 +8615,9 @@ struct NativeApp {
     task_check_id: String,
     task_check_state: TaskCheckState,
     task_check_request_id: u64,
+    recovery_state: RecoveryState,
+    recovery_request_id: u64,
+    recovery_message: Option<String>,
     thread_export: bool,
     branch_summary_state: BranchSummaryState,
     branch_summary_request_id: u64,
@@ -8745,6 +8797,9 @@ impl NativeApp {
             task_check_id: String::new(),
             task_check_state: TaskCheckState::Idle,
             task_check_request_id: 0,
+            recovery_state: RecoveryState::Idle,
+            recovery_request_id: 0,
+            recovery_message: None,
             thread_export: false,
             branch_summary_state: BranchSummaryState::Idle,
             branch_summary_request_id: 0,
@@ -8795,6 +8850,12 @@ impl NativeApp {
         self.task_check_state = TaskCheckState::Idle;
     }
 
+    fn reset_recovery(&mut self) {
+        self.recovery_request_id = self.recovery_request_id.wrapping_add(1);
+        self.recovery_state = RecoveryState::Idle;
+        self.recovery_message = None;
+    }
+
     fn reset_export(&mut self) {
         self.export_request_id = self.export_request_id.wrapping_add(1);
         self.export_state = ExportState::Idle;
@@ -8828,6 +8889,7 @@ impl NativeApp {
         self.reset_export();
         self.reset_compaction_job();
         self.reset_task_check();
+        self.reset_recovery();
         self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -8898,6 +8960,7 @@ impl NativeApp {
         self.reset_export();
         self.reset_compaction_job();
         self.reset_task_check();
+        self.reset_recovery();
         self.reset_branch_summary();
         self.reset_instructions();
         let request_id = self.request_id;
@@ -9381,6 +9444,7 @@ impl App for NativeApp {
                         self.reset_compaction_job();
                         self.reset_compaction_control();
                         self.reset_task_check();
+                        self.reset_recovery();
                         self.thread_export = false;
                     }
                     let failed_queue_get_target =
@@ -10927,6 +10991,24 @@ impl App for NativeApp {
                         Err(message) => TaskCheckState::Failed(message),
                     };
                 }
+                UiEvent::RecoveryRead {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_recovery_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.recovery_request_id,
+                    ) {
+                        continue;
+                    }
+                    self.recovery_state = match result {
+                        Ok(view) => RecoveryState::Loaded(view),
+                        Err(message) => RecoveryState::Failed(message),
+                    };
+                }
                 UiEvent::UsageRead {
                     generation,
                     thread_id,
@@ -11927,6 +12009,8 @@ impl App for NativeApp {
         let mut refresh_usage = false;
         let mut refresh_export = false;
         let mut task_check_submit = false;
+        let mut refresh_recovery = false;
+        let mut open_recovery_thread: Option<String> = None;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12084,6 +12168,7 @@ impl App for NativeApp {
                             (WorkbenchView::CompactionJob, "摘要任务"),
                             (WorkbenchView::Skills, "技能目录"),
                             (WorkbenchView::Search, "会话搜索"),
+                            (WorkbenchView::Recovery, "恢复清单"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12272,6 +12357,15 @@ impl App for NativeApp {
                                     render_search_panel(ui, &mut self.search, &|thread_id| {
                                         self.lists.contains_thread(thread_id)
                                     });
+                            }
+                            WorkbenchView::Recovery => {
+                                render_recovery_panel(
+                                    ui,
+                                    &self.recovery_state,
+                                    self.recovery_message.as_deref(),
+                                    &mut refresh_recovery,
+                                    &mut open_recovery_thread,
+                                );
                             }
                         }
                     };
@@ -13052,6 +13146,37 @@ impl App for NativeApp {
         if let Some(thread_id) = open_search_thread {
             self.view = WorkbenchView::History;
             self.select_thread(thread_id);
+        }
+        if matches!(self.view, WorkbenchView::Recovery)
+            && matches!(self.state, ConnectionState::Ready)
+            && matches!(self.recovery_state, RecoveryState::Idle)
+        {
+            refresh_recovery = true;
+        }
+        if refresh_recovery && !selection_changed {
+            self.recovery_message = None;
+            self.recovery_request_id = self.recovery_request_id.wrapping_add(1);
+            let request_id = self.recovery_request_id;
+            self.recovery_state = RecoveryState::Loading;
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadRecovery {
+                    generation: self.generation,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.recovery_state = RecoveryState::Failed(RECOVERY_BUSY.to_owned());
+            }
+        }
+        if let Some(thread_id) = open_recovery_thread {
+            if self.lists.contains_thread(&thread_id) {
+                self.view = WorkbenchView::History;
+                self.select_thread(thread_id);
+            } else {
+                self.recovery_message =
+                    Some("该会话不在当前列表中，请刷新会话列表或重新连接后再试。".to_owned());
+            }
         }
         match skills_action {
             skills::PanelAction::None => {}
@@ -16018,6 +16143,77 @@ fn render_compaction_job_panel(
         }
     }
     submit
+}
+
+fn render_recovery_panel(
+    ui: &mut Ui<'_>,
+    state: &RecoveryState,
+    message: Option<&str>,
+    refresh: &mut bool,
+    open_thread: &mut Option<String>,
+) {
+    let busy = matches!(state, RecoveryState::Loading);
+    if ui
+        .button("刷新恢复清单")
+        .aria_label("刷新恢复清单")
+        .loading(busy)
+        .disabled(busy)
+        .clicked()
+        && !busy
+    {
+        *refresh = true;
+    }
+    if let Some(message) = message {
+        ui.alert(message).danger().title("无法打开会话");
+    }
+    match state {
+        RecoveryState::Idle => {
+            ui.text("读取上次退出中断的会话清单");
+        }
+        RecoveryState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取恢复清单…");
+            });
+        }
+        RecoveryState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("读取恢复清单失败");
+        }
+        RecoveryState::Loaded(view) => {
+            if view.unstable {
+                ui.text("本次启动处于崩溃—续跑风险，请核对下列会话后再决定是否续接。");
+            }
+            if !view.warning.is_empty() {
+                ui.text(view.warning.as_str());
+            }
+            let total = view.candidates.len() as u64 + view.truncated_count;
+            if total == 0 {
+                ui.text("没有待确认的会话");
+            } else {
+                ui.text(format!("有 {total} 个会话因上次退出中断"));
+            }
+            if view.truncated {
+                ui.text(format!("仅列出前 {} 个", view.candidates.len()));
+            }
+            for candidate in &view.candidates {
+                ui.row().gap(8).items_center().children(|ui| {
+                    ui.text(candidate_display_title(candidate));
+                    if let Some(code) = candidate_reason_code(candidate) {
+                        ui.text(code);
+                    }
+                    if ui
+                        .button("查看")
+                        .aria_label(format!("查看会话 {}", candidate.thread_id))
+                        .clicked()
+                    {
+                        *open_thread = Some(candidate.thread_id.clone());
+                    }
+                });
+            }
+        }
+    }
 }
 
 fn render_task_check_panel(
