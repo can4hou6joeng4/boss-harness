@@ -24,6 +24,7 @@ mod context_panel;
 mod export_preview;
 mod instructions;
 mod instructions_write;
+mod item_content;
 mod model_switch;
 mod queue;
 mod queue_add;
@@ -116,6 +117,13 @@ use instructions_write::{
     accepts_instructions_write, instructions_can_save, instructions_content_bytes_ok,
     instructions_editable, instructions_write_error_text, instructions_write_params,
     instructions_write_should_refresh, parse_instructions_write_response,
+};
+use item_content::{
+    CONTENT_BUSY, CONTENT_READ_FAILED, ItemContentChunk, ItemContentReference,
+    MAX_WHOLE_CONTENT_CHARS, accepts_item_content, item_content_chunk_error_text,
+    item_content_chunk_params, item_content_error_hides_chunk, parse_agent_content_item,
+    parse_item_content_chunk, whole_content_accepts, whole_content_complete,
+    whole_content_precheck,
 };
 use model_switch::{
     MODEL_BUSY, MODEL_READ_FAILED, ModelCatalog, ModelDescriptor, ModelSwitchReceipt,
@@ -496,7 +504,10 @@ struct DetailItem {
     id: String,
     label: String,
     text: String,
+    thinking: String,
     result_ref: Option<ToolResultReference>,
+    text_ref: Option<ItemContentReference>,
+    thinking_ref: Option<ItemContentReference>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -674,6 +685,60 @@ enum ToolResultState {
 }
 
 enum ToolResultAction {
+    None,
+    Close,
+    First,
+    Next,
+    Prev,
+    CopyWhole,
+    CopyChunk,
+    Retry,
+}
+
+#[derive(Clone)]
+struct ItemContentTarget {
+    thread_id: String,
+    item_id: String,
+    part: String,
+    reference: ItemContentReference,
+}
+
+impl ItemContentTarget {
+    fn part_label(&self) -> &'static str {
+        if self.part == "thinking" {
+            "思考"
+        } else {
+            "正文"
+        }
+    }
+}
+
+enum ItemContentState {
+    Idle,
+    Loading,
+    Loaded {
+        reference: ItemContentReference,
+        chunk: ItemContentChunk,
+        cursor: Option<String>,
+        history: Vec<Option<String>>,
+        busy: bool,
+        error: Option<String>,
+        notice: Option<String>,
+        whole: Option<String>,
+        whole_characters: u64,
+        whole_bytes: u64,
+        whole_busy: bool,
+        whole_copied: bool,
+        whole_chunks: u64,
+    },
+    Failed {
+        reference: ItemContentReference,
+        error: String,
+        uncertain: bool,
+    },
+}
+
+enum ItemContentAction {
     None,
     Close,
     First,
@@ -922,6 +987,15 @@ enum WorkerCommand {
         thread_id: String,
         item_id: String,
         reference: ToolResultReference,
+        cursor: Option<String>,
+        request_id: u64,
+    },
+    ReadItemContent {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        part: String,
+        reference: ItemContentReference,
         cursor: Option<String>,
         request_id: u64,
     },
@@ -1288,6 +1362,16 @@ enum UiEvent {
         cursor: Option<String>,
         request_id: u64,
         result: Result<ToolResultChunk, RpcError>,
+    },
+    ItemContentRead {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        part: String,
+        sha256: String,
+        cursor: Option<String>,
+        request_id: u64,
+        result: Result<ItemContentChunk, RpcError>,
     },
     ContextRead {
         generation: u64,
@@ -2312,6 +2396,21 @@ impl HarnessProcess {
         parse_tool_result_chunk(&response, reference, cursor).map_err(RpcError::from)
     }
 
+    fn read_item_content(
+        &mut self,
+        reference: &ItemContentReference,
+        cursor: Option<&str>,
+    ) -> Result<ItemContentChunk, RpcError> {
+        let response = self
+            .request_with_error(
+                "thread/item/content/read",
+                item_content_chunk_params(reference, cursor),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| RpcError::message(item_content_chunk_error_text(&error)))?;
+        parse_item_content_chunk(&response, reference, cursor).map_err(RpcError::from)
+    }
+
     fn read_context(&mut self, thread_id: &str) -> Result<ContextSnapshot, String> {
         let response = self
             .request_with_error(
@@ -2898,13 +2997,37 @@ fn parse_thread_page(response: &Value, requested_id: &str) -> Result<ThreadPage,
             return Err("Harness thread/items/list 返回重复条目".into());
         }
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-        let (label, text, result_ref) = match kind {
-            "userMessage" => ("用户", item_text(item).to_owned(), None),
-            "agentMessage" => ("助手", item_text(item).to_owned(), None),
-            "system" => ("系统", item_text(item).to_owned(), None),
+        let (label, text, thinking, result_ref, text_ref, thinking_ref) = match kind {
+            "userMessage" => (
+                "用户",
+                item_text(item).to_owned(),
+                String::new(),
+                None,
+                None,
+                None,
+            ),
+            "agentMessage" => {
+                let content = parse_agent_content_item(item, requested_id, id);
+                (
+                    "助手",
+                    content.text,
+                    content.thinking,
+                    None,
+                    content.text_ref,
+                    content.thinking_ref,
+                )
+            }
+            "system" => (
+                "系统",
+                item_text(item).to_owned(),
+                String::new(),
+                None,
+                None,
+                None,
+            ),
             "toolCall" => {
                 let (summary, reference) = parse_tool_call_item(item, requested_id, id);
-                ("工具", summary, reference)
+                ("工具", summary, String::new(), reference, None, None)
             }
             _ => return Err("Harness thread/items/list 返回未知条目类型".into()),
         };
@@ -2912,7 +3035,10 @@ fn parse_thread_page(response: &Value, requested_id: &str) -> Result<ThreadPage,
             id: id.to_owned(),
             label: label.to_owned(),
             text,
+            thinking,
             result_ref,
+            text_ref,
+            thinking_ref,
         });
     }
     Ok(ThreadPage {
@@ -2995,13 +3121,37 @@ fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDet
     for item in items.iter().take(MAX_DETAIL_ITEMS) {
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
         let item_id = item.get("id").and_then(Value::as_str).unwrap_or("");
-        let (label, text, result_ref) = match kind {
-            "userMessage" => ("用户", item_text(item).to_owned(), None),
-            "agentMessage" => ("助手", item_text(item).to_owned(), None),
-            "system" => ("系统", item_text(item).to_owned(), None),
+        let (label, text, thinking, result_ref, text_ref, thinking_ref) = match kind {
+            "userMessage" => (
+                "用户",
+                item_text(item).to_owned(),
+                String::new(),
+                None,
+                None,
+                None,
+            ),
+            "agentMessage" => {
+                let content = parse_agent_content_item(item, requested_id, item_id);
+                (
+                    "助手",
+                    content.text,
+                    content.thinking,
+                    None,
+                    content.text_ref,
+                    content.thinking_ref,
+                )
+            }
+            "system" => (
+                "系统",
+                item_text(item).to_owned(),
+                String::new(),
+                None,
+                None,
+                None,
+            ),
             "toolCall" => {
                 let (summary, reference) = parse_tool_call_item(item, requested_id, item_id);
-                ("工具", summary, reference)
+                ("工具", summary, String::new(), reference, None, None)
             }
             _ => return Err("Harness thread/read 返回未知条目类型".into()),
         };
@@ -3023,7 +3173,10 @@ fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDet
             id: item_id.to_owned(),
             label: label.to_owned(),
             text: bounded,
+            thinking,
             result_ref,
+            text_ref,
+            thinking_ref,
         });
     }
     let projected_count = projected.len();
@@ -4893,6 +5046,36 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadItemContent {
+                generation: requested,
+                thread_id,
+                item_id,
+                part,
+                reference,
+                cursor,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message(CONTENT_READ_FAILED))
+                        .and_then(|child| child.read_item_content(&reference, cursor.as_deref()));
+                    let sha256 = reference.sha256.clone();
+                    let _ = events.send(UiEvent::ItemContentRead {
+                        generation,
+                        thread_id,
+                        item_id,
+                        part,
+                        sha256,
+                        cursor,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadContext {
                 generation: requested,
                 thread_id,
@@ -5812,6 +5995,161 @@ fn render_tool_result_dialog(
     });
     if shown.is_none() && ui.dialog_dismissed("tool-result") && !busy {
         action = ToolResultAction::Close;
+    }
+    action
+}
+
+fn render_item_content_dialog(
+    ui: &mut Ui<'_>,
+    open: bool,
+    target: Option<&ItemContentTarget>,
+    state: &ItemContentState,
+) -> ItemContentAction {
+    if !open {
+        if ui.is_dialog_open("item-content") {
+            ui.close_dialog("item-content");
+        }
+        return ItemContentAction::None;
+    }
+    let mut action = ItemContentAction::None;
+    let busy = matches!(state, ItemContentState::Loading)
+        || matches!(state, ItemContentState::Loaded { busy: true, .. });
+    let title = target
+        .map(|target| format!("助手{}", target.part_label()))
+        .unwrap_or_else(|| "会话内容".to_owned());
+    let shown = ui.dialog("item-content").title(title).children(|ui| {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .children(|ui| {
+                let close_button = ui.button("关闭").aria_label("关闭会话内容").response();
+                ui.focus_on_open(&close_button);
+                if close_button.clicked() {
+                    ui.close_dialog("item-content");
+                    action = ItemContentAction::Close;
+                }
+            });
+        match state {
+            ItemContentState::Idle | ItemContentState::Loading => {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在读取会话内容…");
+                });
+            }
+            ItemContentState::Failed {
+                reference,
+                error,
+                uncertain,
+            } => {
+                ui.text(format!(
+                    "共 {} 字符，按需读取。每次最多显示 16,384 字符。",
+                    reference.character_length
+                ));
+                ui.alert(error.as_str()).danger();
+                if *uncertain {
+                    ui.text("上次读取结果未确认；请重新读取核对后再操作，不会自动重试。");
+                }
+                if ui
+                    .button("重新读取")
+                    .aria_label("重新读取会话内容")
+                    .clicked()
+                {
+                    action = ItemContentAction::Retry;
+                }
+            }
+            ItemContentState::Loaded {
+                reference,
+                chunk,
+                cursor,
+                busy,
+                error,
+                notice,
+                whole,
+                whole_busy,
+                ..
+            } => {
+                let length = chunk.text.chars().count() as u64;
+                let end = chunk.offset + length;
+                ui.text(format!(
+                    "字符 {}–{} / {}{}",
+                    chunk.offset + 1,
+                    end,
+                    reference.character_length,
+                    if chunk.next_cursor.is_none() {
+                        " · 已到末尾"
+                    } else {
+                        ""
+                    }
+                ));
+                if let Some(message) = error {
+                    ui.alert(message.as_str()).danger();
+                }
+                if let Some(message) = notice {
+                    ui.text(message.as_str());
+                }
+                ui.row().gap(8).items_center().children(|ui| {
+                    if cursor.is_none()
+                        && ui
+                            .button("读取第一段")
+                            .aria_label("读取会话内容第一段")
+                            .disabled(*busy)
+                            .clicked()
+                    {
+                        action = ItemContentAction::First;
+                    }
+                    if cursor.is_some()
+                        && ui
+                            .button("上一段")
+                            .aria_label("读取会话内容上一段")
+                            .disabled(*busy)
+                            .clicked()
+                    {
+                        action = ItemContentAction::Prev;
+                    }
+                    if chunk.next_cursor.is_some() {
+                        if ui
+                            .button("下一段")
+                            .aria_label("读取会话内容下一段")
+                            .disabled(*busy)
+                            .clicked()
+                        {
+                            action = ItemContentAction::Next;
+                        }
+                    }
+                });
+                let over_limit = reference.character_length > MAX_WHOLE_CONTENT_CHARS;
+                ui.row().gap(8).items_center().children(|ui| {
+                    if !over_limit
+                        && ui
+                            .button("复制完整内容")
+                            .aria_label("复制完整会话内容")
+                            .disabled(*busy || *whole_busy || whole.is_some())
+                            .loading(*whole_busy)
+                            .clicked()
+                    {
+                        action = ItemContentAction::CopyWhole;
+                    }
+                    if ui
+                        .button("复制当前分段")
+                        .aria_label("复制当前会话内容分段")
+                        .clicked()
+                    {
+                        action = ItemContentAction::CopyChunk;
+                    }
+                });
+                if over_limit {
+                    ui.text("会话内容超过整体读取上限（1,000,000 字符），请分段查看。");
+                }
+                ui.scroll().w_fill().max_h(320).children(|ui| {
+                    ui.text(chunk.text.as_str()).selectable();
+                });
+            }
+        }
+    });
+    if shown.is_none() && ui.dialog_dismissed("item-content") && !busy {
+        action = ItemContentAction::Close;
     }
     action
 }
@@ -7755,6 +8093,7 @@ fn render_detail(
     reasoning_request: &mut bool,
     model_request: &mut bool,
     open_tool_result: &mut Option<ToolResultTarget>,
+    open_item_content: &mut Option<ItemContentTarget>,
     skill_choices: Option<&[(String, String)]>,
     skill_selection_valid: bool,
     archive: Option<(&mut Option<String>, bool)>,
@@ -7794,7 +8133,38 @@ fn render_detail(
                 for item in &detail.items {
                     ui.key(item.id.clone(), |ui| {
                         ui.text(&item.label);
+                        if !item.thinking.is_empty() {
+                            ui.text(format!("思考过程：{}", item.thinking));
+                        }
                         ui.text(&item.text);
+                        for (part, reference) in
+                            [("text", &item.text_ref), ("thinking", &item.thinking_ref)]
+                        {
+                            let Some(reference) = reference else {
+                                continue;
+                            };
+                            ui.text(format!(
+                                "共 {} 字符，按需读取。每次最多显示 16,384 字符。",
+                                reference.character_length
+                            ));
+                            let label = if part == "thinking" {
+                                "查看思考"
+                            } else {
+                                "查看正文"
+                            };
+                            if ui
+                                .button(label)
+                                .aria_label(format!("{label} {}", item.id))
+                                .clicked()
+                            {
+                                *open_item_content = Some(ItemContentTarget {
+                                    thread_id: detail.id.clone(),
+                                    item_id: item.id.clone(),
+                                    part: part.to_owned(),
+                                    reference: reference.clone(),
+                                });
+                            }
+                        }
                         if let Some(reference) = &item.result_ref {
                             ui.text(format!(
                                 "共 {} 字符，按需读取。每次最多显示 16,384 字符。",
@@ -8173,6 +8543,12 @@ struct NativeApp {
     tool_result_open: bool,
     tool_result_pending_cursor: Option<Option<String>>,
     tool_result_pending_whole: bool,
+    item_content_target: Option<ItemContentTarget>,
+    item_content_state: ItemContentState,
+    item_content_request_id: u64,
+    item_content_open: bool,
+    item_content_pending_cursor: Option<Option<String>>,
+    item_content_pending_whole: bool,
     context_request_id: u64,
     usage_view: UsageView,
     usage_state: UsageState,
@@ -8346,6 +8722,12 @@ impl NativeApp {
             tool_result_open: false,
             tool_result_pending_cursor: None,
             tool_result_pending_whole: false,
+            item_content_target: None,
+            item_content_state: ItemContentState::Idle,
+            item_content_request_id: 0,
+            item_content_open: false,
+            item_content_pending_cursor: None,
+            item_content_pending_whole: false,
             context_request_id: 0,
             usage_view: UsageView::Log,
             usage_state: UsageState::Idle,
@@ -8460,6 +8842,7 @@ impl NativeApp {
         self.reset_compaction_control();
         self.reset_context_edit();
         self.reset_tool_result();
+        self.reset_item_content();
         self.reset_reasoning();
         self.reset_model_switch();
         self.usage_state = UsageState::Idle;
@@ -8508,6 +8891,7 @@ impl NativeApp {
         self.reset_compaction_control();
         self.reset_context_edit();
         self.reset_tool_result();
+        self.reset_item_content();
         self.reset_reasoning();
         self.reset_model_switch();
         self.reset_usage();
@@ -8715,6 +9099,83 @@ impl NativeApp {
         }
     }
 
+    fn reset_item_content(&mut self) {
+        self.item_content_request_id = self.item_content_request_id.wrapping_add(1);
+        self.item_content_state = ItemContentState::Idle;
+        self.item_content_target = None;
+        self.item_content_open = false;
+        self.item_content_pending_cursor = None;
+        self.item_content_pending_whole = false;
+    }
+
+    fn request_item_content(
+        &mut self,
+        target: &ItemContentTarget,
+        cursor: Option<String>,
+        whole: bool,
+    ) {
+        self.item_content_request_id = self.item_content_request_id.wrapping_add(1);
+        self.item_content_pending_cursor = Some(cursor.clone());
+        self.item_content_pending_whole = whole;
+        if let ItemContentState::Loaded {
+            busy,
+            whole_busy,
+            error,
+            ..
+        } = &mut self.item_content_state
+        {
+            if whole {
+                *whole_busy = true;
+            } else {
+                *busy = true;
+            }
+            *error = None;
+        }
+        let sent = self.commands.try_send(WorkerCommand::ReadItemContent {
+            generation: self.generation,
+            thread_id: target.thread_id.clone(),
+            item_id: target.item_id.clone(),
+            part: target.part.clone(),
+            reference: target.reference.clone(),
+            cursor,
+            request_id: self.item_content_request_id,
+        });
+        if sent.is_err() {
+            self.item_content_pending_cursor = None;
+            self.item_content_pending_whole = false;
+            match &mut self.item_content_state {
+                ItemContentState::Loading => {
+                    self.item_content_state = ItemContentState::Failed {
+                        reference: target.reference.clone(),
+                        error: CONTENT_BUSY.to_owned(),
+                        uncertain: false,
+                    };
+                }
+                ItemContentState::Loaded {
+                    busy,
+                    whole_busy,
+                    error,
+                    whole,
+                    whole_characters,
+                    whole_bytes,
+                    whole_chunks,
+                    ..
+                } => {
+                    *busy = false;
+                    *whole_busy = false;
+                    *error = Some(CONTENT_BUSY.to_owned());
+                    if whole.is_some() {
+                        *whole = None;
+                        *whole_characters = 0;
+                        *whole_bytes = 0;
+                        *whole_chunks = 0;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn reset_context_edit(&mut self) {
         self.context_edit_request_id = self.context_edit_request_id.wrapping_add(1);
         self.context_edit_state = ContextEditState::Idle;
@@ -8912,6 +9373,7 @@ impl App for NativeApp {
                         self.composer.pending_auto_compaction = None;
                         self.composer.auto_compaction.reset();
                         self.reset_tool_result();
+                        self.reset_item_content();
                         self.reset_reasoning();
                         self.reset_branch_summary();
                         self.session_branch_summary_read = false;
@@ -11014,6 +11476,250 @@ impl App for NativeApp {
                         }
                     }
                 }
+                UiEvent::ItemContentRead {
+                    generation,
+                    thread_id,
+                    item_id,
+                    part,
+                    sha256,
+                    cursor,
+                    request_id,
+                    result,
+                } => {
+                    let target = self.item_content_target.as_ref();
+                    if !accepts_item_content(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.item_content_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &item_id,
+                        target.map(|target| target.item_id.as_str()),
+                        &part,
+                        target.map(|target| target.part.as_str()),
+                        &sha256,
+                        target.map(|target| target.reference.sha256.as_str()),
+                        cursor.as_deref(),
+                        self.item_content_pending_cursor
+                            .as_ref()
+                            .map(|pending| pending.as_deref()),
+                    ) {
+                        continue;
+                    }
+                    let whole = self.item_content_pending_whole;
+                    self.item_content_pending_cursor = None;
+                    self.item_content_pending_whole = false;
+                    match result {
+                        Ok(chunk) => {
+                            if whole {
+                                let reference = match &self.item_content_state {
+                                    ItemContentState::Loaded { reference, .. } => reference.clone(),
+                                    _ => continue,
+                                };
+                                let accepted = match &self.item_content_state {
+                                    ItemContentState::Loaded {
+                                        whole,
+                                        whole_bytes,
+                                        whole_chunks,
+                                        ..
+                                    } => {
+                                        let expected_offset = whole
+                                            .as_ref()
+                                            .map(|text| text.chars().count() as u64)
+                                            .unwrap_or(0);
+                                        whole_content_accepts(
+                                            &reference,
+                                            expected_offset,
+                                            *whole_bytes,
+                                            &chunk,
+                                            *whole_chunks,
+                                        )
+                                    }
+                                    _ => continue,
+                                };
+                                let mut next_request: Option<Option<String>> = None;
+                                let mut failure: Option<&'static str> = None;
+                                let mut finished = false;
+                                let mut completion_error: Option<&'static str> = None;
+                                if let ItemContentState::Loaded {
+                                    whole,
+                                    whole_characters,
+                                    whole_bytes,
+                                    whole_busy,
+                                    whole_copied,
+                                    whole_chunks,
+                                    ..
+                                } = &mut self.item_content_state
+                                {
+                                    match accepted {
+                                        Ok(()) => {
+                                            whole
+                                                .get_or_insert_with(String::new)
+                                                .push_str(&chunk.text);
+                                            *whole_characters += chunk.text.chars().count() as u64;
+                                            *whole_bytes += chunk.text.len() as u64;
+                                            *whole_chunks += 1;
+                                            if let Some(next) = chunk.next_cursor.clone() {
+                                                next_request = Some(Some(next));
+                                            } else {
+                                                *whole_busy = false;
+                                                *whole_copied = false;
+                                                finished = true;
+                                                if let Err(message) = whole_content_complete(
+                                                    &reference,
+                                                    *whole_characters,
+                                                    *whole_bytes,
+                                                ) {
+                                                    completion_error = Some(message);
+                                                }
+                                            }
+                                        }
+                                        Err(message) => {
+                                            *whole_busy = false;
+                                            *whole = None;
+                                            *whole_characters = 0;
+                                            *whole_bytes = 0;
+                                            *whole_chunks = 0;
+                                            failure = Some(message);
+                                        }
+                                    }
+                                }
+                                if let Some(message) = completion_error {
+                                    if let ItemContentState::Loaded {
+                                        error,
+                                        whole,
+                                        whole_characters,
+                                        whole_bytes,
+                                        whole_chunks,
+                                        ..
+                                    } = &mut self.item_content_state
+                                    {
+                                        *error = Some(message.to_owned());
+                                        *whole = None;
+                                        *whole_characters = 0;
+                                        *whole_bytes = 0;
+                                        *whole_chunks = 0;
+                                    }
+                                } else if let Some(message) = failure {
+                                    if let ItemContentState::Loaded { error, .. } =
+                                        &mut self.item_content_state
+                                    {
+                                        *error = Some(message.to_owned());
+                                    }
+                                } else if let Some(next_cursor) = next_request {
+                                    if let Some(target) = target.cloned() {
+                                        self.request_item_content(&target, next_cursor, true);
+                                    }
+                                } else if finished {
+                                    if let ItemContentState::Loaded { error, .. } =
+                                        &mut self.item_content_state
+                                    {
+                                        *error = None;
+                                    }
+                                }
+                            } else if let ItemContentState::Loading = &self.item_content_state {
+                                if let Some(target) = target.cloned() {
+                                    let reference = target.reference.clone();
+                                    self.item_content_state = ItemContentState::Loaded {
+                                        reference,
+                                        chunk,
+                                        cursor,
+                                        history: Vec::new(),
+                                        busy: false,
+                                        error: None,
+                                        notice: None,
+                                        whole: None,
+                                        whole_characters: 0,
+                                        whole_bytes: 0,
+                                        whole_busy: false,
+                                        whole_copied: false,
+                                        whole_chunks: 0,
+                                    };
+                                }
+                            } else if let ItemContentState::Loaded {
+                                chunk: previous,
+                                cursor: previous_cursor,
+                                history,
+                                busy,
+                                error,
+                                notice,
+                                whole,
+                                whole_characters,
+                                whole_bytes,
+                                whole_chunks,
+                                ..
+                            } = &mut self.item_content_state
+                            {
+                                *busy = false;
+                                *error = None;
+                                *notice = None;
+                                if cursor.is_none() {
+                                    history.clear();
+                                    *whole = None;
+                                    *whole_characters = 0;
+                                    *whole_bytes = 0;
+                                    *whole_chunks = 0;
+                                } else {
+                                    history.push(previous_cursor.clone());
+                                }
+                                *previous = chunk;
+                                *previous_cursor = cursor;
+                            }
+                        }
+                        Err(error) => {
+                            let message = item_content_chunk_error_text(&error);
+                            let hides = item_content_error_hides_chunk(message);
+                            let reference = match &self.item_content_state {
+                                ItemContentState::Loaded { reference, .. }
+                                | ItemContentState::Failed { reference, .. } => {
+                                    Some(reference.clone())
+                                }
+                                _ => None,
+                            };
+                            if let ItemContentState::Loaded {
+                                busy,
+                                whole_busy,
+                                error,
+                                whole,
+                                whole_characters,
+                                whole_bytes,
+                                whole_chunks,
+                                ..
+                            } = &mut self.item_content_state
+                            {
+                                *busy = false;
+                                *whole_busy = false;
+                                *error = Some(message.to_owned());
+                                if hides || whole.is_some() {
+                                    *whole = None;
+                                    *whole_characters = 0;
+                                    *whole_bytes = 0;
+                                    *whole_chunks = 0;
+                                }
+                            }
+                            if hides {
+                                let reference = reference
+                                    .or_else(|| target.map(|target| target.reference.clone()));
+                                if let Some(reference) = reference {
+                                    self.item_content_state = ItemContentState::Failed {
+                                        reference,
+                                        error: message.to_owned(),
+                                        uncertain: true,
+                                    };
+                                }
+                            } else if matches!(self.item_content_state, ItemContentState::Loading) {
+                                if let Some(target) = target {
+                                    self.item_content_state = ItemContentState::Failed {
+                                        reference: target.reference.clone(),
+                                        error: message.to_owned(),
+                                        uncertain: false,
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
                 UiEvent::CompactPlanRead {
                     generation,
                     thread_id,
@@ -11217,6 +11923,7 @@ impl App for NativeApp {
         let mut compaction_abort_open = false;
         let mut context_edit_open = false;
         let mut open_tool_result: Option<ToolResultTarget> = None;
+        let mut open_item_content: Option<ItemContentTarget> = None;
         let mut refresh_usage = false;
         let mut refresh_export = false;
         let mut task_check_submit = false;
@@ -11251,6 +11958,11 @@ impl App for NativeApp {
             && ui.is_dialog_open("tool-result")
         {
             ui.close_dialog("tool-result");
+        }
+        if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
+            && ui.is_dialog_open("item-content")
+        {
+            ui.close_dialog("item-content");
         }
         if self.queue_remove_target.is_none() && ui.is_dialog_open("queue-remove") {
             ui.close_dialog("queue-remove");
@@ -11435,6 +12147,7 @@ impl App for NativeApp {
                                 &mut reasoning_request,
                                 &mut model_request,
                                 &mut open_tool_result,
+                                &mut open_item_content,
                                 skill_choices.as_deref(),
                                 skill_selection_valid,
                                 match self.detail {
@@ -12623,6 +13336,142 @@ impl App for NativeApp {
             {
                 *whole_copied = true;
                 *notice = Some("已读取完整结果并复制到剪贴板。".to_owned());
+            }
+        }
+        if let Some(target) = open_item_content {
+            if self.selected_thread.as_deref() == Some(target.thread_id.as_str()) {
+                self.item_content_target = Some(target.clone());
+                self.item_content_state = ItemContentState::Loading;
+                self.item_content_open = true;
+                if !ui.is_dialog_open("item-content") {
+                    ui.open_dialog("item-content");
+                }
+                self.request_item_content(&target, None, false);
+            }
+        }
+        if self.item_content_open && self.selected_thread.is_some() {
+            if !ui.is_dialog_open("item-content") {
+                ui.open_dialog("item-content");
+            }
+            let action = render_item_content_dialog(
+                ui,
+                true,
+                self.item_content_target.as_ref(),
+                &self.item_content_state,
+            );
+            match action {
+                ItemContentAction::None => {}
+                ItemContentAction::Close => {
+                    self.reset_item_content();
+                    ui.close_dialog("item-content");
+                }
+                ItemContentAction::First => {
+                    if let Some(target) = self.item_content_target.clone() {
+                        self.request_item_content(&target, None, false);
+                    }
+                }
+                ItemContentAction::Retry => {
+                    let target = self.item_content_target.clone();
+                    let cursor = match &self.item_content_state {
+                        ItemContentState::Loaded { cursor, .. } => cursor.clone(),
+                        _ => None,
+                    };
+                    if matches!(self.item_content_state, ItemContentState::Failed { .. }) {
+                        self.item_content_state = ItemContentState::Loading;
+                    }
+                    if let Some(target) = target {
+                        self.request_item_content(&target, cursor, false);
+                    }
+                }
+                ItemContentAction::Prev => {
+                    let target = self.item_content_target.clone();
+                    let previous = match &mut self.item_content_state {
+                        ItemContentState::Loaded { history, .. } => history.pop(),
+                        _ => None,
+                    };
+                    if let (Some(target), Some(previous)) = (target, previous) {
+                        self.request_item_content(&target, previous, false);
+                    }
+                }
+                ItemContentAction::Next => {
+                    let target = self.item_content_target.clone();
+                    let next = match &self.item_content_state {
+                        ItemContentState::Loaded { chunk, .. } => chunk.next_cursor.clone(),
+                        _ => None,
+                    };
+                    if let (Some(target), Some(next)) = (target, next) {
+                        self.request_item_content(&target, Some(next), false);
+                    }
+                }
+                ItemContentAction::CopyWhole => {
+                    if let (
+                        Some(target),
+                        ItemContentState::Loaded {
+                            whole: None,
+                            whole_busy: false,
+                            ..
+                        },
+                    ) = (self.item_content_target.clone(), &self.item_content_state)
+                    {
+                        match whole_content_precheck(&target.reference) {
+                            Ok(()) => {
+                                if let ItemContentState::Loaded {
+                                    whole,
+                                    whole_copied,
+                                    whole_characters,
+                                    whole_bytes,
+                                    whole_chunks,
+                                    error,
+                                    notice,
+                                    ..
+                                } = &mut self.item_content_state
+                                {
+                                    *whole = Some(String::new());
+                                    *whole_copied = false;
+                                    *whole_characters = 0;
+                                    *whole_bytes = 0;
+                                    *whole_chunks = 0;
+                                    *error = None;
+                                    *notice = None;
+                                }
+                                self.request_item_content(&target, None, true);
+                            }
+                            Err(message) => {
+                                if let ItemContentState::Loaded { error, .. } =
+                                    &mut self.item_content_state
+                                {
+                                    *error = Some(message.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                ItemContentAction::CopyChunk => {
+                    if let ItemContentState::Loaded { chunk, .. } = &self.item_content_state {
+                        ui.copy_text(chunk.text.clone());
+                    }
+                }
+            }
+        }
+        let item_whole_to_copy = match &self.item_content_state {
+            ItemContentState::Loaded {
+                whole: Some(text),
+                whole_copied: false,
+                whole_busy: false,
+                ..
+            } => Some(text.clone()),
+            _ => None,
+        };
+        if let Some(text) = item_whole_to_copy {
+            ui.copy_text(text);
+            if let ItemContentState::Loaded {
+                whole_copied,
+                notice,
+                ..
+            } = &mut self.item_content_state
+            {
+                *whole_copied = true;
+                *notice = Some("已读取完整内容并复制到剪贴板。".to_owned());
             }
         }
         if ui.is_dialog_open("reasoning") {
@@ -14828,7 +15677,10 @@ mod tests {
                 id: "item-1".into(),
                 label: "用户".into(),
                 text: "a".into(),
+                thinking: String::new(),
                 result_ref: None,
+                text_ref: None,
+                thinking_ref: None,
             }],
             next_cursor: None,
             raw_count: 1,
