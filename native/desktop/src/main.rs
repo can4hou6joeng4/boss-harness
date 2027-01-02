@@ -23,6 +23,7 @@ mod composer_skills;
 mod connection_report;
 mod context_edit;
 mod context_panel;
+mod continuation_precheck;
 mod export_preview;
 mod instructions;
 mod instructions_write;
@@ -118,6 +119,11 @@ use context_edit::{
 use context_panel::{
     CONTEXT_BUSY, CONTEXT_READ_FAILED, ContextSnapshot, accepts_context_read,
     context_unavailable_text, parse_context_read,
+};
+use continuation_precheck::{
+    CONTINUATION_BUSY, ContinuationPrecheckView, accepts_continuation_read,
+    continuation_error_text, continuation_read_params, parse_continuation_read,
+    valid_source_turn_id,
 };
 use export_preview::{
     EXPORT_UNSUPPORTED, ExportFormat, ExportPreview, ExportRequest, ExportView,
@@ -310,6 +316,7 @@ enum WorkbenchView {
     BranchEndpoints,
     RequestSnapshots,
     TurnRead,
+    ContinuationPrecheck,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -662,6 +669,14 @@ enum TurnReadState {
     Idle,
     Loading,
     Loaded(TurnReadView),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum ContinuationPrecheckState {
+    Idle,
+    Loading,
+    Loaded(ContinuationPrecheckView),
     Failed(String),
 }
 
@@ -1169,6 +1184,12 @@ enum WorkerCommand {
         turn_id: String,
         request_id: u64,
     },
+    ReadContinuationPrecheck {
+        generation: u64,
+        thread_id: String,
+        source_turn_id: String,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1475,6 +1496,13 @@ enum UiEvent {
         turn_id: String,
         request_id: u64,
         result: Result<TurnReadView, String>,
+    },
+    ContinuationPrecheck {
+        generation: u64,
+        thread_id: String,
+        source_turn_id: String,
+        request_id: u64,
+        result: Result<ContinuationPrecheckView, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -2712,6 +2740,21 @@ impl HarnessProcess {
             )
             .map_err(|error| turn_read_error_text(&error).to_owned())?;
         parse_turn_read(&response, thread_id, turn_id)
+    }
+
+    fn read_continuation_precheck(
+        &mut self,
+        thread_id: &str,
+        source_turn_id: &str,
+    ) -> Result<ContinuationPrecheckView, String> {
+        let response = self
+            .request_with_error(
+                "turn/continuation/read",
+                continuation_read_params(thread_id, source_turn_id),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| continuation_error_text(&error).to_owned())?;
+        parse_continuation_read(&response, thread_id, source_turn_id)
     }
 
     fn read_request_snapshots(&mut self) -> Result<RequestSnapshotScanView, String> {
@@ -5618,6 +5661,31 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         generation,
                         thread_id,
                         turn_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadContinuationPrecheck {
+                generation: requested,
+                thread_id,
+                source_turn_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| CONTINUATION_BUSY.to_owned())
+                        .and_then(|child| {
+                            child.read_continuation_precheck(&thread_id, &source_turn_id)
+                        });
+                    let _ = events.send(UiEvent::ContinuationPrecheck {
+                        generation,
+                        thread_id,
+                        source_turn_id,
                         request_id,
                         result,
                     });
@@ -9000,6 +9068,9 @@ struct NativeApp {
     turn_read_id: String,
     turn_read_state: TurnReadState,
     turn_read_request_id: u64,
+    continuation_source_turn_id: String,
+    continuation_state: ContinuationPrecheckState,
+    continuation_request_id: u64,
     session_branch_tree: bool,
     session_branch_views: bool,
     thread_export: bool,
@@ -9198,6 +9269,9 @@ impl NativeApp {
             turn_read_id: String::new(),
             turn_read_state: TurnReadState::Idle,
             turn_read_request_id: 0,
+            continuation_source_turn_id: String::new(),
+            continuation_state: ContinuationPrecheckState::Idle,
+            continuation_request_id: 0,
             session_branch_tree: false,
             session_branch_views: false,
             thread_export: false,
@@ -9277,6 +9351,11 @@ impl NativeApp {
         self.turn_read_state = TurnReadState::Idle;
     }
 
+    fn reset_continuation_precheck(&mut self) {
+        self.continuation_request_id = self.continuation_request_id.wrapping_add(1);
+        self.continuation_state = ContinuationPrecheckState::Idle;
+    }
+
     fn reset_leaf_state(&mut self) {
         self.leaf_request_id = self.leaf_request_id.wrapping_add(1);
         self.leaf_state = LeafStateState::Idle;
@@ -9325,6 +9404,7 @@ impl NativeApp {
         self.reset_connection_report();
         self.reset_request_snapshots();
         self.reset_turn_read();
+        self.reset_continuation_precheck();
         self.reset_leaf_state();
         self.reset_branch_endpoints();
         self.reset_branch_summary();
@@ -9401,6 +9481,7 @@ impl NativeApp {
         self.reset_runtime_resources();
         self.reset_request_snapshots();
         self.reset_turn_read();
+        self.reset_continuation_precheck();
         self.reset_leaf_state();
         self.reset_branch_endpoints();
         self.reset_branch_summary();
@@ -9891,6 +9972,7 @@ impl App for NativeApp {
                         self.reset_connection_report();
                         self.reset_request_snapshots();
                         self.reset_turn_read();
+                        self.reset_continuation_precheck();
                         self.reset_leaf_state();
                         self.reset_branch_endpoints();
                         self.session_leaf = false;
@@ -11586,6 +11668,30 @@ impl App for NativeApp {
                         Err(message) => TurnReadState::Failed(message),
                     };
                 }
+                UiEvent::ContinuationPrecheck {
+                    generation,
+                    thread_id,
+                    source_turn_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_continuation_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.continuation_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &source_turn_id,
+                        &self.continuation_source_turn_id,
+                    ) {
+                        continue;
+                    }
+                    self.continuation_state = match result {
+                        Ok(view) => ContinuationPrecheckState::Loaded(view),
+                        Err(message) => ContinuationPrecheckState::Failed(message),
+                    };
+                }
                 UiEvent::UsageRead {
                     generation,
                     thread_id,
@@ -12594,6 +12700,7 @@ impl App for NativeApp {
         let mut refresh_branch_endpoints = false;
         let mut refresh_snapshots = false;
         let mut turn_read_submit = false;
+        let mut continuation_submit = false;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12758,6 +12865,7 @@ impl App for NativeApp {
                             (WorkbenchView::BranchEndpoints, "分支端点"),
                             (WorkbenchView::RequestSnapshots, "请求快照"),
                             (WorkbenchView::TurnRead, "回合读取"),
+                            (WorkbenchView::ContinuationPrecheck, "续接预检"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12997,6 +13105,14 @@ impl App for NativeApp {
                                     self.selected_thread.as_deref(),
                                     &mut self.turn_read_id,
                                     &self.turn_read_state,
+                                );
+                            }
+                            WorkbenchView::ContinuationPrecheck => {
+                                continuation_submit = render_continuation_precheck_panel(
+                                    ui,
+                                    self.selected_thread.as_deref(),
+                                    &mut self.continuation_source_turn_id,
+                                    &self.continuation_state,
                                 );
                             }
                         }
@@ -13937,6 +14053,31 @@ impl App for NativeApp {
                         .is_err()
                     {
                         self.turn_read_state = TurnReadState::Failed(TURN_READ_BUSY.to_owned());
+                    }
+                }
+            }
+        }
+        if continuation_submit && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                if !valid_source_turn_id(&self.continuation_source_turn_id) {
+                    self.continuation_state = ContinuationPrecheckState::Failed(
+                        continuation_precheck::CONTINUATION_INVALID_ID.to_owned(),
+                    );
+                } else {
+                    self.continuation_request_id = self.continuation_request_id.wrapping_add(1);
+                    self.continuation_state = ContinuationPrecheckState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadContinuationPrecheck {
+                            generation: self.generation,
+                            thread_id,
+                            source_turn_id: self.continuation_source_turn_id.clone(),
+                            request_id: self.continuation_request_id,
+                        })
+                        .is_err()
+                    {
+                        self.continuation_state =
+                            ContinuationPrecheckState::Failed(CONTINUATION_BUSY.to_owned());
                     }
                 }
             }
@@ -17404,6 +17545,79 @@ fn render_turn_read_panel(
                             ui.text(format!("结果引用：{chars} 字符"));
                         }
                     });
+                }
+            });
+        }
+    }
+    submit
+}
+
+fn render_continuation_precheck_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    source_turn_id: &mut String,
+    state: &ContinuationPrecheckState,
+) -> bool {
+    ui.text("续接预检（只读，不续接、不恢复、不重放）");
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后预检来源回合");
+        return false;
+    }
+    ui.text_input(source_turn_id).placeholder("来源回合标识");
+    let valid = valid_source_turn_id(source_turn_id);
+    if !source_turn_id.is_empty() && !valid {
+        ui.text(
+            "来源回合标识需以字母或数字开头，仅含字母、数字、下划线和连字符，最长 128 个字符。",
+        );
+    }
+    let busy = matches!(state, ContinuationPrecheckState::Loading);
+    let mut submit = false;
+    if ui
+        .button("预检续接")
+        .loading(busy)
+        .disabled(busy || !valid)
+        .clicked()
+        && !busy
+        && valid
+    {
+        submit = true;
+    }
+    match state {
+        ContinuationPrecheckState::Idle => {}
+        ContinuationPrecheckState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在预检续接…");
+            });
+        }
+        ContinuationPrecheckState::Failed(message) => {
+            ui.alert(message.as_str()).danger().title("续接预检失败");
+        }
+        ContinuationPrecheckState::Loaded(view) => {
+            ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                ui.text(format!(
+                    "来源回合 {} · {}",
+                    view.source_turn_id,
+                    if view.eligible {
+                        "可续接"
+                    } else {
+                        "不可续接"
+                    }
+                ));
+                if !view.warning.is_empty() {
+                    ui.text(format!("警告：{}", view.warning));
+                }
+                if let Some(boundary) = view.boundary {
+                    ui.text(format!("检查点边界：{boundary}"));
+                }
+                if let Some(count) = view.completed_tool_calls {
+                    ui.text(format!("已完成工具调用：{count} 次"));
+                }
+                if let Some(code) = &view.reason_code {
+                    ui.text(format!("原因码：{code}"));
+                }
+                if let Some(reason) = &view.reason {
+                    ui.text(format!("原因：{reason}"));
                 }
             });
         }
