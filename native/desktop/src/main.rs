@@ -26,6 +26,7 @@ mod export_preview;
 mod instructions;
 mod instructions_write;
 mod item_content;
+mod leaf_state;
 mod model_switch;
 mod queue;
 mod queue_add;
@@ -131,6 +132,9 @@ use item_content::{
     item_content_chunk_params, item_content_error_hides_chunk, parse_agent_content_item,
     parse_item_content_chunk, whole_content_accepts, whole_content_complete,
     whole_content_precheck,
+};
+use leaf_state::{
+    LEAF_BUSY, LEAF_FAILED, LeafStateView, accepts_leaf_read, leaf_error_text, parse_leaf_state,
 };
 use model_switch::{
     MODEL_BUSY, MODEL_READ_FAILED, ModelCatalog, ModelDescriptor, ModelSwitchReceipt,
@@ -285,6 +289,7 @@ enum WorkbenchView {
     Recovery,
     RuntimeResources,
     ConnectionReport,
+    LeafState,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -605,6 +610,14 @@ enum ConnectionReportState {
     Idle,
     Loading,
     Loaded(ConnectionReport),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum LeafStateState {
+    Idle,
+    Loading,
+    Loaded(LeafStateView),
     Failed(String),
 }
 
@@ -1092,6 +1105,11 @@ enum WorkerCommand {
         generation: u64,
         request_id: u64,
     },
+    ReadLeafState {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1311,6 +1329,7 @@ enum UiEvent {
         tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
         session_branch_summary_read: bool,
         thread_export: bool,
+        session_leaf: bool,
     },
     BranchSummaryRead {
         generation: u64,
@@ -1371,6 +1390,12 @@ enum UiEvent {
         generation: u64,
         request_id: u64,
         result: Result<ConnectionReport, String>,
+    },
+    LeafStateRead {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<LeafStateView, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -1531,6 +1556,7 @@ struct HarnessProcess {
     approval_timeout_seconds: f64,
     session_branch_summary_read: bool,
     thread_export: bool,
+    session_leaf: bool,
 }
 
 #[derive(Debug)]
@@ -1954,6 +1980,7 @@ impl HarnessProcess {
             approval_timeout_seconds: approval_desk::DEFAULT_APPROVAL_TIMEOUT_SECONDS,
             session_branch_summary_read: false,
             thread_export: false,
+            session_leaf: false,
         };
         let stdin = process
             .child
@@ -2116,6 +2143,7 @@ impl HarnessProcess {
         self.session_branch_summary_read =
             initialize["capabilities"]["sessionBranchSummaryRead"] == true;
         self.thread_export = initialize["capabilities"]["threadExport"] == true;
+        self.session_leaf = initialize["capabilities"]["sessionLeaf"] == true;
         self.notify("initialized", json!({}))
             .map_err(ThreadListError::Connection)?;
         self.list_threads_page(archived, None)
@@ -2588,6 +2616,17 @@ impl HarnessProcess {
             .request_with_error("connection/read", json!({}), REQUEST_TIMEOUT)
             .map_err(|error| connection_error_text(&error).to_owned())?;
         parse_connection_report(&response)
+    }
+
+    fn read_leaf_state(&mut self, thread_id: &str) -> Result<LeafStateView, String> {
+        let response = self
+            .request_with_error(
+                "thread/leaf/read",
+                json!({"threadId": thread_id}),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| leaf_error_text(&error).to_owned())?;
+        parse_leaf_state(&response, thread_id)
     }
 
     fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
@@ -4938,6 +4977,7 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         tools,
                         session_branch_summary_read: child.session_branch_summary_read,
                         thread_export: child.thread_export,
+                        session_leaf: child.session_leaf,
                     });
                     if let Some(waker) = &waker {
                         waker.wake();
@@ -5367,6 +5407,27 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         .and_then(|child| child.read_connection_report());
                     let _ = events.send(UiEvent::ConnectionReportRead {
                         generation,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadLeafState {
+                generation: requested,
+                thread_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| LEAF_FAILED.to_owned())
+                        .and_then(|child| child.read_leaf_state(&thread_id));
+                    let _ = events.send(UiEvent::LeafStateRead {
+                        generation,
+                        thread_id,
                         request_id,
                         result,
                     });
@@ -8721,11 +8782,14 @@ struct NativeApp {
     resources_request_id: u64,
     connection_state: ConnectionReportState,
     connection_request_id: u64,
+    leaf_state: LeafStateState,
+    leaf_request_id: u64,
     thread_export: bool,
     branch_summary_state: BranchSummaryState,
     branch_summary_request_id: u64,
     branch_summary_entry: Option<String>,
     session_branch_summary_read: bool,
+    session_leaf: bool,
     instructions_state: InstructionsState,
     instructions_request_id: u64,
     instructions_open: bool,
@@ -8907,11 +8971,14 @@ impl NativeApp {
             resources_request_id: 0,
             connection_state: ConnectionReportState::Idle,
             connection_request_id: 0,
+            leaf_state: LeafStateState::Idle,
+            leaf_request_id: 0,
             thread_export: false,
             branch_summary_state: BranchSummaryState::Idle,
             branch_summary_request_id: 0,
             branch_summary_entry: None,
             session_branch_summary_read: false,
+            session_leaf: false,
             instructions_state: InstructionsState::Idle,
             instructions_request_id: 0,
             instructions_open: false,
@@ -8973,6 +9040,11 @@ impl NativeApp {
         self.connection_state = ConnectionReportState::Idle;
     }
 
+    fn reset_leaf_state(&mut self) {
+        self.leaf_request_id = self.leaf_request_id.wrapping_add(1);
+        self.leaf_state = LeafStateState::Idle;
+    }
+
     fn reset_export(&mut self) {
         self.export_request_id = self.export_request_id.wrapping_add(1);
         self.export_state = ExportState::Idle;
@@ -9009,6 +9081,7 @@ impl NativeApp {
         self.reset_recovery();
         self.reset_runtime_resources();
         self.reset_connection_report();
+        self.reset_leaf_state();
         self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -9081,6 +9154,7 @@ impl NativeApp {
         self.reset_task_check();
         self.reset_recovery();
         self.reset_runtime_resources();
+        self.reset_leaf_state();
         self.reset_branch_summary();
         self.reset_instructions();
         let request_id = self.request_id;
@@ -9567,6 +9641,8 @@ impl App for NativeApp {
                         self.reset_recovery();
                         self.reset_runtime_resources();
                         self.reset_connection_report();
+                        self.reset_leaf_state();
+                        self.session_leaf = false;
                         self.thread_export = false;
                     }
                     let failed_queue_get_target =
@@ -10875,6 +10951,7 @@ impl App for NativeApp {
                     tools,
                     session_branch_summary_read,
                     thread_export,
+                    session_leaf,
                 } => {
                     if !accepts_event(
                         generation,
@@ -10889,6 +10966,7 @@ impl App for NativeApp {
                     self.capability_state = apply_capability_read(previous, config, tools);
                     self.session_branch_summary_read = session_branch_summary_read;
                     self.thread_export = thread_export;
+                    self.session_leaf = session_leaf;
                     if let CapabilityState::Loaded { snapshot, .. } = &self.capability_state {
                         let defaults = snapshot.config.as_ref().and_then(compaction_defaults);
                         self.composer.auto_compaction.sync_defaults(defaults);
@@ -11165,6 +11243,27 @@ impl App for NativeApp {
                     self.connection_state = match result {
                         Ok(report) => ConnectionReportState::Loaded(report),
                         Err(message) => ConnectionReportState::Failed(message),
+                    };
+                }
+                UiEvent::LeafStateRead {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_leaf_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.leaf_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.leaf_state = match result {
+                        Ok(view) => LeafStateState::Loaded(view),
+                        Err(message) => LeafStateState::Failed(message),
                     };
                 }
                 UiEvent::UsageRead {
@@ -12171,6 +12270,7 @@ impl App for NativeApp {
         let mut open_recovery_thread: Option<String> = None;
         let mut refresh_resources = false;
         let mut refresh_connection = false;
+        let mut refresh_leaf = false;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12331,6 +12431,7 @@ impl App for NativeApp {
                             (WorkbenchView::Recovery, "恢复清单"),
                             (WorkbenchView::RuntimeResources, "运行资源"),
                             (WorkbenchView::ConnectionReport, "连接报告"),
+                            (WorkbenchView::LeafState, "分支位置"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12543,6 +12644,13 @@ impl App for NativeApp {
                                     &mut refresh_connection,
                                 );
                             }
+                            WorkbenchView::LeafState => render_leaf_state_panel(
+                                ui,
+                                self.selected_thread.as_deref(),
+                                self.session_leaf,
+                                &self.leaf_state,
+                                &mut refresh_leaf,
+                            ),
                         }
                     };
                     if wide {
@@ -13394,6 +13502,34 @@ impl App for NativeApp {
                 .is_err()
             {
                 self.connection_state = ConnectionReportState::Failed(CONNECTION_BUSY.to_owned());
+            }
+        }
+        if matches!(self.view, WorkbenchView::LeafState)
+            && matches!(self.state, ConnectionState::Ready)
+            && self.selected_thread.is_some()
+            && self.session_leaf
+            && matches!(self.leaf_state, LeafStateState::Idle)
+        {
+            refresh_leaf = true;
+        }
+        if refresh_leaf && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                if self.session_leaf {
+                    self.leaf_request_id = self.leaf_request_id.wrapping_add(1);
+                    let request_id = self.leaf_request_id;
+                    self.leaf_state = LeafStateState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadLeafState {
+                            generation: self.generation,
+                            thread_id,
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.leaf_state = LeafStateState::Failed(LEAF_BUSY.to_owned());
+                    }
+                }
             }
         }
         match skills_action {
@@ -16572,6 +16708,90 @@ fn render_runtime_resources_panel(
                             view.waiters.len()
                         ));
                     }
+                }
+            });
+        }
+    }
+}
+
+fn render_leaf_state_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    supported: bool,
+    state: &LeafStateState,
+    refresh: &mut bool,
+) {
+    ui.text("分支位置（只读，不切换分支位置）");
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后查看分支位置。");
+        return;
+    }
+    if !supported {
+        ui.text(leaf_state::LEAF_UNSUPPORTED);
+        return;
+    }
+    let busy = matches!(state, LeafStateState::Loading);
+    if ui
+        .button("刷新分支位置")
+        .aria_label("刷新分支位置")
+        .loading(busy)
+        .disabled(busy)
+        .clicked()
+        && !busy
+    {
+        *refresh = true;
+    }
+    match state {
+        LeafStateState::Idle => {
+            ui.text("尚未读取分支位置。");
+        }
+        LeafStateState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取分支位置…");
+            });
+        }
+        LeafStateState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("读取分支位置失败");
+        }
+        LeafStateState::Loaded(view) => {
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                ui.text(if view.branched {
+                    "已切换过分支位置"
+                } else {
+                    "未切换过分支位置"
+                });
+                ui.text(match &view.leaf_turn_id {
+                    Some(turn_id) => format!("当前回合：{turn_id}"),
+                    None => "当前回合：会话开头".to_owned(),
+                });
+                ui.text(if view.active_turn_ids_truncated {
+                    format!(
+                        "当前分支回合：{}（可见最近 {} 个）",
+                        view.active_turn_count,
+                        view.active_turn_ids.len()
+                    )
+                } else {
+                    format!("当前分支回合：{}", view.active_turn_count)
+                });
+                for (index, turn_id) in view.active_turn_ids.iter().enumerate() {
+                    let marker = if view.leaf_turn_id.as_deref() == Some(turn_id.as_str()) {
+                        " · 当前位置"
+                    } else {
+                        ""
+                    };
+                    ui.key(format!("leaf-turn-{index}-{turn_id}"), |ui| {
+                        ui.text(format!("{turn_id}{marker}"));
+                    });
+                }
+                if view.active_turn_ids_truncated {
+                    ui.text(format!(
+                        "仅列出最近 {} 个回合，共 {} 个。",
+                        view.active_turn_ids.len(),
+                        view.active_turn_count
+                    ));
                 }
             });
         }
