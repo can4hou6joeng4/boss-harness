@@ -19,6 +19,7 @@ mod compaction_control;
 mod compaction_job;
 mod composer;
 mod composer_skills;
+mod connection_report;
 mod context_edit;
 mod context_panel;
 mod export_preview;
@@ -95,6 +96,10 @@ use composer::{
 };
 use composer_skills::{
     MAX_TURN_SKILLS, prune_missing, retain_unsubmitted, skill_ids_valid, toggle_skill,
+};
+use connection_report::{
+    CONNECTION_BUSY, ConnectionReport, accepts_connection_read, auth_state_label,
+    browser_source_label, connection_error_text, connection_state_label, parse_connection_report,
 };
 use context_edit::{
     CONTEXT_EDIT_BUSY, CONTEXT_EDIT_READ_FAILED, ContextEditView, accepts_context_edit,
@@ -279,6 +284,7 @@ enum WorkbenchView {
     Search,
     Recovery,
     RuntimeResources,
+    ConnectionReport,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -591,6 +597,14 @@ enum RuntimeResourcesState {
     Idle,
     Loading,
     Loaded(RuntimeResourcesView),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum ConnectionReportState {
+    Idle,
+    Loading,
+    Loaded(ConnectionReport),
     Failed(String),
 }
 
@@ -1074,6 +1088,10 @@ enum WorkerCommand {
         generation: u64,
         request_id: u64,
     },
+    ReadConnectionReport {
+        generation: u64,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1348,6 +1366,11 @@ enum UiEvent {
         generation: u64,
         request_id: u64,
         result: Result<RuntimeResourcesView, String>,
+    },
+    ConnectionReportRead {
+        generation: u64,
+        request_id: u64,
+        result: Result<ConnectionReport, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -2558,6 +2581,13 @@ impl HarnessProcess {
             .request_with_error("runtime/resources/read", json!({}), REQUEST_TIMEOUT)
             .map_err(|error| resources_error_text(&error).to_owned())?;
         parse_runtime_resources(&response)
+    }
+
+    fn read_connection_report(&mut self) -> Result<ConnectionReport, String> {
+        let response = self
+            .request_with_error("connection/read", json!({}), REQUEST_TIMEOUT)
+            .map_err(|error| connection_error_text(&error).to_owned())?;
+        parse_connection_report(&response)
     }
 
     fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
@@ -5317,6 +5347,25 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         .ok_or_else(|| runtime_resources::RESOURCES_FAILED.to_owned())
                         .and_then(|child| child.read_runtime_resources());
                     let _ = events.send(UiEvent::RuntimeResourcesRead {
+                        generation,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadConnectionReport {
+                generation: requested,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| connection_report::CONNECTION_FAILED.to_owned())
+                        .and_then(|child| child.read_connection_report());
+                    let _ = events.send(UiEvent::ConnectionReportRead {
                         generation,
                         request_id,
                         result,
@@ -8670,6 +8719,8 @@ struct NativeApp {
     recovery_message: Option<String>,
     resources_state: RuntimeResourcesState,
     resources_request_id: u64,
+    connection_state: ConnectionReportState,
+    connection_request_id: u64,
     thread_export: bool,
     branch_summary_state: BranchSummaryState,
     branch_summary_request_id: u64,
@@ -8854,6 +8905,8 @@ impl NativeApp {
             recovery_message: None,
             resources_state: RuntimeResourcesState::Idle,
             resources_request_id: 0,
+            connection_state: ConnectionReportState::Idle,
+            connection_request_id: 0,
             thread_export: false,
             branch_summary_state: BranchSummaryState::Idle,
             branch_summary_request_id: 0,
@@ -8915,6 +8968,11 @@ impl NativeApp {
         self.resources_state = RuntimeResourcesState::Idle;
     }
 
+    fn reset_connection_report(&mut self) {
+        self.connection_request_id = self.connection_request_id.wrapping_add(1);
+        self.connection_state = ConnectionReportState::Idle;
+    }
+
     fn reset_export(&mut self) {
         self.export_request_id = self.export_request_id.wrapping_add(1);
         self.export_state = ExportState::Idle;
@@ -8950,6 +9008,7 @@ impl NativeApp {
         self.reset_task_check();
         self.reset_recovery();
         self.reset_runtime_resources();
+        self.reset_connection_report();
         self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -9507,6 +9566,7 @@ impl App for NativeApp {
                         self.reset_task_check();
                         self.reset_recovery();
                         self.reset_runtime_resources();
+                        self.reset_connection_report();
                         self.thread_export = false;
                     }
                     let failed_queue_get_target =
@@ -11089,6 +11149,24 @@ impl App for NativeApp {
                         Err(message) => RuntimeResourcesState::Failed(message),
                     };
                 }
+                UiEvent::ConnectionReportRead {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_connection_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.connection_request_id,
+                    ) {
+                        continue;
+                    }
+                    self.connection_state = match result {
+                        Ok(report) => ConnectionReportState::Loaded(report),
+                        Err(message) => ConnectionReportState::Failed(message),
+                    };
+                }
                 UiEvent::UsageRead {
                     generation,
                     thread_id,
@@ -12092,6 +12170,7 @@ impl App for NativeApp {
         let mut refresh_recovery = false;
         let mut open_recovery_thread: Option<String> = None;
         let mut refresh_resources = false;
+        let mut refresh_connection = false;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12251,6 +12330,7 @@ impl App for NativeApp {
                             (WorkbenchView::Search, "会话搜索"),
                             (WorkbenchView::Recovery, "恢复清单"),
                             (WorkbenchView::RuntimeResources, "运行资源"),
+                            (WorkbenchView::ConnectionReport, "连接报告"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12454,6 +12534,13 @@ impl App for NativeApp {
                                     ui,
                                     &self.resources_state,
                                     &mut refresh_resources,
+                                );
+                            }
+                            WorkbenchView::ConnectionReport => {
+                                render_connection_panel(
+                                    ui,
+                                    &self.connection_state,
+                                    &mut refresh_connection,
                                 );
                             }
                         }
@@ -13286,6 +13373,27 @@ impl App for NativeApp {
                 .is_err()
             {
                 self.resources_state = RuntimeResourcesState::Failed(RESOURCES_BUSY.to_owned());
+            }
+        }
+        if matches!(self.view, WorkbenchView::ConnectionReport)
+            && matches!(self.state, ConnectionState::Ready)
+            && matches!(self.connection_state, ConnectionReportState::Idle)
+        {
+            refresh_connection = true;
+        }
+        if refresh_connection && !selection_changed {
+            self.connection_request_id = self.connection_request_id.wrapping_add(1);
+            let request_id = self.connection_request_id;
+            self.connection_state = ConnectionReportState::Loading;
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadConnectionReport {
+                    generation: self.generation,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.connection_state = ConnectionReportState::Failed(CONNECTION_BUSY.to_owned());
             }
         }
         match skills_action {
@@ -16465,6 +16573,91 @@ fn render_runtime_resources_panel(
                         ));
                     }
                 }
+            });
+        }
+    }
+}
+
+fn render_connection_check(
+    ui: &mut Ui<'_>,
+    title: &str,
+    check: &connection_report::ConnectionCheck,
+) {
+    ui.key(title.to_owned(), |ui| {
+        ui.text(format!(
+            "{title} · {}",
+            connection_state_label(&check.state)
+        ));
+        ui.text(check.summary.as_str());
+        if let Some(checked_at) = &check.checked_at {
+            ui.text(format!("检查于 {checked_at}"));
+        }
+        if let Some(code) = &check.code {
+            ui.text(format!("错误码：{code}"));
+        }
+        if check.provider.is_some() || check.model.is_some() {
+            let parts = [
+                check.provider.as_deref(),
+                check.model.as_deref().filter(|model| !model.is_empty()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            if !parts.is_empty() {
+                ui.text(parts);
+            }
+        }
+        if let Some(source) = &check.binary_source {
+            ui.text(format!("二进制来源：{source}"));
+        }
+        if let Some(auth) = &check.auth_state {
+            ui.text(format!("本地认证信息：{}", auth_state_label(auth)));
+        }
+        if let Some(policy) = &check.browser_source_policy {
+            ui.text(format!("浏览器来源：{}", browser_source_label(policy)));
+        }
+        if check.request_rejected == Some(true) {
+            ui.text("最近请求被拒");
+        }
+    });
+}
+
+fn render_connection_panel(ui: &mut Ui<'_>, state: &ConnectionReportState, refresh: &mut bool) {
+    let busy = matches!(state, ConnectionReportState::Loading);
+    if ui
+        .button("刷新连接报告")
+        .aria_label("刷新连接报告")
+        .loading(busy)
+        .disabled(busy)
+        .clicked()
+        && !busy
+    {
+        *refresh = true;
+    }
+    ui.text("仅读取当前连接状态，不触发检查、登录或写操作。");
+    match state {
+        ConnectionReportState::Idle => {
+            ui.text("尚未读取连接报告。");
+        }
+        ConnectionReportState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取连接报告…");
+            });
+        }
+        ConnectionReportState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("读取连接报告失败");
+        }
+        ConnectionReportState::Loaded(report) => {
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                render_connection_check(ui, "本机 CLI", &report.cli);
+                ui.separator();
+                render_connection_check(ui, "模型服务", &report.model);
+                ui.separator();
+                render_connection_check(ui, "BOSS 直聘账号", &report.platform);
             });
         }
     }
