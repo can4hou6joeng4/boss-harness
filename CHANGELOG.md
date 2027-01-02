@@ -1,3 +1,7 @@
+## 0.2.0-rc.1745 - 2027-01-02
+
+- 为 CPUI 原生工作台增加工具结果摘要与分段读取（[Issue #5658](https://github.com/can4hou6joeng4/boss-harness/issues/5658)）：工具调用条目改为展示受限的 `resultSummary`（无摘要时回退「工具调用记录」），存在合法 `resultRef` 时提供「查看工具结果」入口，复用既有 `thread/item/result/read`，仅发送 `threadId`、`itemId`、`sha256`、`cursor`、`limit`（16384），不新增 RPC 方法或权限。分段回执按 Electron `toolResultReads.ts` 口径整体校验：`resultRef` 六字段与引用一致、`offset` 连续（首段为 0、后续非 0）、码点数 1..16384、`end <= characterLength`、`nextCursor` 为 null 时 `end === characterLength` 否则须以 `tr1_` 开头且 ≤2048 且不等于旧游标且 `end < characterLength`；整体复制前检查 1,000,000 码点上限、偏移连续与分段数量预算。错误映射固定文案且不回显 RPC 正文：`-32010` 历史超限、`-32011` 且 `data.currentRef` 合法时提示结果版本已变化并要求重新打开会话核对，其余结果未确认并隐藏分段内容仅允许手动重新读取，不自动重试；事件绑定连接代际、选中会话、请求编号、条目与引用（含游标），切换会话、清空或断开时重置并丢弃迟到回执。新增离线单测；候选号不代表已发布。
+
 ## 0.2.0-rc.1744 - 2027-01-02
 
 - 为 CPUI 原生输入区增加会话模型线路读取与切换（[Issue #5656](https://github.com/can4hou6joeng4/boss-harness/issues/5656)）：新增「模型线路」入口，调用 `model/list`（无参数）列出本地配置中 `configured` 且 `available` 的条目，仅展示 provider、模型标识与受限能力摘要；切换到不同于当前会话的条目时通过 `thread/model/set` 仅发送 `threadId`、`provider`、`model`，当前条目禁用（切换会重置推理档位）。目录与回执整体校验（`source` 为 `local-config`、严格布尔、非负安全整数能力上限、去重且受限的档位列表、`provider:id` 唯一、回执会话/线路/模型与请求一致），畸形整单拒绝并显示固定文案；错误映射固定文案且不回显 RPC 正文：`-32601` 不支持、`-32013` 且 `MODEL_PROVIDER_UNAVAILABLE`/`MODEL_ROUTE_UNAVAILABLE` 不可用、`-32602`/`-32003`/`-32004` 拒绝（`MODEL_SWITCH_QUEUE_PENDING` 提示先处理队列）、其余结果未确认并隐藏线路列表仅允许手动重新读取，绝不自动重试。事件绑定连接代际、选中会话、请求编号与请求线路/模型；`thread/model/updated` 通知仅更新当前选中会话线路；切换成功后重新读取推理设置并刷新目录，切换会话、清空或断开时重置。新增离线单测；候选号不代表已发布。
