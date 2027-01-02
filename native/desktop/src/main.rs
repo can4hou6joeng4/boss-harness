@@ -41,6 +41,7 @@ mod thread_archive;
 mod thread_rename;
 mod thread_search;
 mod thread_start;
+mod tool_result;
 mod turn;
 mod usage;
 
@@ -185,6 +186,12 @@ use thread_search::{
 use thread_start::{
     NEW_THREAD_TITLE, insert_created_thread, parse_thread_start_response, thread_start_error_text,
     thread_start_params,
+};
+use tool_result::{
+    MAX_WHOLE_RESULT_CHARS, TOOL_RESULT_BUSY, TOOL_RESULT_READ_FAILED, ToolResultChunk,
+    ToolResultReference, accepts_tool_result, parse_tool_call_item, parse_tool_result_chunk,
+    tool_result_chunk_error_text, tool_result_chunk_params, tool_result_error_hides_chunk,
+    whole_result_accepts, whole_result_precheck,
 };
 use turn::{
     TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event_where, apply_turn_status,
@@ -489,6 +496,7 @@ struct DetailItem {
     id: String,
     label: String,
     text: String,
+    result_ref: Option<ToolResultReference>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -633,6 +641,47 @@ enum ContextEditAction {
     Close,
     Reload,
     Submit(Option<String>),
+}
+
+#[derive(Clone)]
+struct ToolResultTarget {
+    thread_id: String,
+    item_id: String,
+    reference: ToolResultReference,
+}
+
+enum ToolResultState {
+    Idle,
+    Loading,
+    Loaded {
+        reference: ToolResultReference,
+        chunk: ToolResultChunk,
+        cursor: Option<String>,
+        history: Vec<Option<String>>,
+        busy: bool,
+        error: Option<String>,
+        notice: Option<String>,
+        whole: Option<String>,
+        whole_busy: bool,
+        whole_copied: bool,
+        whole_chunks: u64,
+    },
+    Failed {
+        reference: ToolResultReference,
+        error: String,
+        uncertain: bool,
+    },
+}
+
+enum ToolResultAction {
+    None,
+    Close,
+    First,
+    Next,
+    Prev,
+    CopyWhole,
+    CopyChunk,
+    Retry,
 }
 
 enum ReasoningState {
@@ -866,6 +915,14 @@ enum WorkerCommand {
         item_id: String,
         source_digest: String,
         replacement_text: Option<String>,
+        request_id: u64,
+    },
+    ReadToolResult {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        reference: ToolResultReference,
+        cursor: Option<String>,
         request_id: u64,
     },
     ReadContext {
@@ -1222,6 +1279,15 @@ enum UiEvent {
         item_id: String,
         request_id: u64,
         result: Result<ContextEditView, RpcError>,
+    },
+    ToolResultRead {
+        generation: u64,
+        thread_id: String,
+        item_id: String,
+        sha256: String,
+        cursor: Option<String>,
+        request_id: u64,
+        result: Result<ToolResultChunk, RpcError>,
     },
     ContextRead {
         generation: u64,
@@ -2231,6 +2297,21 @@ impl HarnessProcess {
         parse_context_edit_response(&response, thread_id, item_id).map_err(RpcError::from)
     }
 
+    fn read_tool_result(
+        &mut self,
+        reference: &ToolResultReference,
+        cursor: Option<&str>,
+    ) -> Result<ToolResultChunk, RpcError> {
+        let response = self
+            .request_with_error(
+                "thread/item/result/read",
+                tool_result_chunk_params(reference, cursor),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| RpcError::message(tool_result_chunk_error_text(&error)))?;
+        parse_tool_result_chunk(&response, reference, cursor).map_err(RpcError::from)
+    }
+
     fn read_context(&mut self, thread_id: &str) -> Result<ContextSnapshot, String> {
         let response = self
             .request_with_error(
@@ -2817,17 +2898,21 @@ fn parse_thread_page(response: &Value, requested_id: &str) -> Result<ThreadPage,
             return Err("Harness thread/items/list 返回重复条目".into());
         }
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-        let (label, text) = match kind {
-            "userMessage" => ("用户", item_text(item)),
-            "agentMessage" => ("助手", item_text(item)),
-            "system" => ("系统", item_text(item)),
-            "toolCall" => ("工具", "工具调用记录"),
+        let (label, text, result_ref) = match kind {
+            "userMessage" => ("用户", item_text(item).to_owned(), None),
+            "agentMessage" => ("助手", item_text(item).to_owned(), None),
+            "system" => ("系统", item_text(item).to_owned(), None),
+            "toolCall" => {
+                let (summary, reference) = parse_tool_call_item(item, requested_id, id);
+                ("工具", summary, reference)
+            }
             _ => return Err("Harness thread/items/list 返回未知条目类型".into()),
         };
         projected.push(DetailItem {
             id: id.to_owned(),
             label: label.to_owned(),
-            text: text.to_owned(),
+            text,
+            result_ref,
         });
     }
     Ok(ThreadPage {
@@ -2909,11 +2994,15 @@ fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDet
     let mut truncated = items.len() > MAX_DETAIL_ITEMS;
     for item in items.iter().take(MAX_DETAIL_ITEMS) {
         let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
-        let (label, text) = match kind {
-            "userMessage" => ("用户", item_text(item)),
-            "agentMessage" => ("助手", item_text(item)),
-            "system" => ("系统", item_text(item)),
-            "toolCall" => ("工具", "工具调用记录"),
+        let item_id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        let (label, text, result_ref) = match kind {
+            "userMessage" => ("用户", item_text(item).to_owned(), None),
+            "agentMessage" => ("助手", item_text(item).to_owned(), None),
+            "system" => ("系统", item_text(item).to_owned(), None),
+            "toolCall" => {
+                let (summary, reference) = parse_tool_call_item(item, requested_id, item_id);
+                ("工具", summary, reference)
+            }
             _ => return Err("Harness thread/read 返回未知条目类型".into()),
         };
         if text.chars().count() > MAX_DETAIL_ITEM_CHARS {
@@ -2931,13 +3020,10 @@ fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDet
             truncated = true;
         }
         projected.push(DetailItem {
-            id: item
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
+            id: item_id.to_owned(),
             label: label.to_owned(),
             text: bounded,
+            result_ref,
         });
     }
     let projected_count = projected.len();
@@ -4779,6 +4865,34 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadToolResult {
+                generation: requested,
+                thread_id,
+                item_id,
+                reference,
+                cursor,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| RpcError::message(TOOL_RESULT_READ_FAILED))
+                        .and_then(|child| child.read_tool_result(&reference, cursor.as_deref()));
+                    let sha256 = reference.sha256.clone();
+                    let _ = events.send(UiEvent::ToolResultRead {
+                        generation,
+                        thread_id,
+                        item_id,
+                        sha256,
+                        cursor,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadContext {
                 generation: requested,
                 thread_id,
@@ -5541,6 +5655,165 @@ enum ModelAction {
     Close,
     Reload,
     Select(String, String),
+}
+
+fn render_tool_result_dialog(
+    ui: &mut Ui<'_>,
+    open: bool,
+    state: &ToolResultState,
+) -> ToolResultAction {
+    if !open {
+        if ui.is_dialog_open("tool-result") {
+            ui.close_dialog("tool-result");
+        }
+        return ToolResultAction::None;
+    }
+    let mut action = ToolResultAction::None;
+    let busy = matches!(state, ToolResultState::Loading)
+        || matches!(state, ToolResultState::Loaded { busy: true, .. });
+    let shown = ui.dialog("tool-result").title("工具结果").children(|ui| {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .children(|ui| {
+                let close_button = ui.button("关闭").aria_label("关闭工具结果").response();
+                ui.focus_on_open(&close_button);
+                if close_button.clicked() {
+                    ui.close_dialog("tool-result");
+                    action = ToolResultAction::Close;
+                }
+            });
+        match state {
+            ToolResultState::Idle | ToolResultState::Loading => {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在读取工具结果…");
+                });
+            }
+            ToolResultState::Failed {
+                reference,
+                error,
+                uncertain,
+            } => {
+                ui.text(format!(
+                    "共 {} 字符，按需读取。每次最多显示 16,384 字符。",
+                    reference.character_length
+                ));
+                ui.alert(error.as_str()).danger();
+                if *uncertain {
+                    ui.text("上次读取结果未确认；请重新读取核对后再操作，不会自动重试。");
+                    if ui
+                        .button("重新读取")
+                        .aria_label("重新读取工具结果")
+                        .clicked()
+                    {
+                        action = ToolResultAction::Retry;
+                    }
+                } else if ui
+                    .button("重新读取")
+                    .aria_label("重新读取工具结果")
+                    .clicked()
+                {
+                    action = ToolResultAction::Retry;
+                }
+            }
+            ToolResultState::Loaded {
+                reference,
+                chunk,
+                cursor,
+                history,
+                busy,
+                error,
+                notice,
+                whole,
+                whole_busy,
+                ..
+            } => {
+                let length = chunk.text.chars().count() as u64;
+                let end = chunk.offset + length;
+                ui.text(format!(
+                    "字符 {}–{} / {}{}",
+                    chunk.offset + 1,
+                    end,
+                    reference.character_length,
+                    if chunk.next_cursor.is_none() {
+                        " · 已到末尾"
+                    } else {
+                        ""
+                    }
+                ));
+                if let Some(message) = error {
+                    ui.alert(message.as_str()).danger();
+                }
+                if let Some(message) = notice {
+                    ui.text(message.as_str());
+                }
+                ui.row().gap(8).items_center().children(|ui| {
+                    if cursor.is_none()
+                        && ui
+                            .button("读取第一段")
+                            .aria_label("读取工具结果第一段")
+                            .disabled(*busy)
+                            .clicked()
+                    {
+                        action = ToolResultAction::First;
+                    }
+                    if cursor.is_some()
+                        && ui
+                            .button("上一段")
+                            .aria_label("读取工具结果上一段")
+                            .disabled(*busy)
+                            .clicked()
+                    {
+                        action = ToolResultAction::Prev;
+                    }
+                    if chunk.next_cursor.is_some() {
+                        if ui
+                            .button("下一段")
+                            .aria_label("读取工具结果下一段")
+                            .disabled(*busy)
+                            .clicked()
+                        {
+                            action = ToolResultAction::Next;
+                        }
+                    }
+                });
+                let over_limit = reference.character_length > MAX_WHOLE_RESULT_CHARS;
+                ui.row().gap(8).items_center().children(|ui| {
+                    if !over_limit
+                        && ui
+                            .button("复制完整结果")
+                            .aria_label("复制完整工具结果")
+                            .disabled(*busy || *whole_busy || whole.is_some())
+                            .loading(*whole_busy)
+                            .clicked()
+                    {
+                        action = ToolResultAction::CopyWhole;
+                    }
+                    if ui
+                        .button("复制当前分段")
+                        .aria_label("复制当前工具结果分段")
+                        .clicked()
+                    {
+                        action = ToolResultAction::CopyChunk;
+                    }
+                });
+                if over_limit {
+                    ui.text("结果超过整体复制上限（1,000,000 字符），请分段查看。");
+                }
+                let _ = history;
+                ui.scroll().w_fill().max_h(320).children(|ui| {
+                    ui.text(chunk.text.as_str()).selectable();
+                });
+            }
+        }
+    });
+    if shown.is_none() && ui.dialog_dismissed("tool-result") && !busy {
+        action = ToolResultAction::Close;
+    }
+    action
 }
 
 fn render_model_dialog(ui: &mut Ui<'_>, state: &ModelState) -> ModelAction {
@@ -7481,6 +7754,7 @@ fn render_detail(
     composer: Option<&mut ComposerState>,
     reasoning_request: &mut bool,
     model_request: &mut bool,
+    open_tool_result: &mut Option<ToolResultTarget>,
     skill_choices: Option<&[(String, String)]>,
     skill_selection_valid: bool,
     archive: Option<(&mut Option<String>, bool)>,
@@ -7521,6 +7795,23 @@ fn render_detail(
                     ui.key(item.id.clone(), |ui| {
                         ui.text(&item.label);
                         ui.text(&item.text);
+                        if let Some(reference) = &item.result_ref {
+                            ui.text(format!(
+                                "共 {} 字符，按需读取。每次最多显示 16,384 字符。",
+                                reference.character_length
+                            ));
+                            if ui
+                                .button("查看工具结果")
+                                .aria_label(format!("查看工具结果 {}", item.id))
+                                .clicked()
+                            {
+                                *open_tool_result = Some(ToolResultTarget {
+                                    thread_id: detail.id.clone(),
+                                    item_id: item.id.clone(),
+                                    reference: reference.clone(),
+                                });
+                            }
+                        }
                     });
                 }
                 if detail.truncated {
@@ -7876,6 +8167,12 @@ struct NativeApp {
     context_edit_request_id: u64,
     context_edit_input: String,
     context_edit_open: bool,
+    tool_result_target: Option<ToolResultTarget>,
+    tool_result_state: ToolResultState,
+    tool_result_request_id: u64,
+    tool_result_open: bool,
+    tool_result_pending_cursor: Option<Option<String>>,
+    tool_result_pending_whole: bool,
     context_request_id: u64,
     usage_view: UsageView,
     usage_state: UsageState,
@@ -8043,6 +8340,12 @@ impl NativeApp {
             context_edit_request_id: 0,
             context_edit_input: String::new(),
             context_edit_open: false,
+            tool_result_target: None,
+            tool_result_state: ToolResultState::Idle,
+            tool_result_request_id: 0,
+            tool_result_open: false,
+            tool_result_pending_cursor: None,
+            tool_result_pending_whole: false,
             context_request_id: 0,
             usage_view: UsageView::Log,
             usage_state: UsageState::Idle,
@@ -8156,6 +8459,7 @@ impl NativeApp {
         self.reset_compact_plan();
         self.reset_compaction_control();
         self.reset_context_edit();
+        self.reset_tool_result();
         self.reset_reasoning();
         self.reset_model_switch();
         self.usage_state = UsageState::Idle;
@@ -8203,6 +8507,7 @@ impl NativeApp {
         self.reset_compact_plan();
         self.reset_compaction_control();
         self.reset_context_edit();
+        self.reset_tool_result();
         self.reset_reasoning();
         self.reset_model_switch();
         self.reset_usage();
@@ -8336,6 +8641,78 @@ impl NativeApp {
         self.compaction_abort_busy = false;
         self.compaction_abort_uncertain = false;
         self.compaction_abort_message = None;
+    }
+
+    fn reset_tool_result(&mut self) {
+        self.tool_result_request_id = self.tool_result_request_id.wrapping_add(1);
+        self.tool_result_state = ToolResultState::Idle;
+        self.tool_result_target = None;
+        self.tool_result_open = false;
+        self.tool_result_pending_cursor = None;
+        self.tool_result_pending_whole = false;
+    }
+
+    fn request_tool_result(
+        &mut self,
+        target: &ToolResultTarget,
+        cursor: Option<String>,
+        whole: bool,
+    ) {
+        self.tool_result_request_id = self.tool_result_request_id.wrapping_add(1);
+        self.tool_result_pending_cursor = Some(cursor.clone());
+        self.tool_result_pending_whole = whole;
+        if let ToolResultState::Loaded {
+            busy,
+            whole_busy,
+            error,
+            ..
+        } = &mut self.tool_result_state
+        {
+            if whole {
+                *whole_busy = true;
+            } else {
+                *busy = true;
+            }
+            *error = None;
+        }
+        let sent = self.commands.try_send(WorkerCommand::ReadToolResult {
+            generation: self.generation,
+            thread_id: target.thread_id.clone(),
+            item_id: target.item_id.clone(),
+            reference: target.reference.clone(),
+            cursor,
+            request_id: self.tool_result_request_id,
+        });
+        if sent.is_err() {
+            self.tool_result_pending_cursor = None;
+            self.tool_result_pending_whole = false;
+            match &mut self.tool_result_state {
+                ToolResultState::Loading => {
+                    self.tool_result_state = ToolResultState::Failed {
+                        reference: target.reference.clone(),
+                        error: TOOL_RESULT_BUSY.to_owned(),
+                        uncertain: false,
+                    };
+                }
+                ToolResultState::Loaded {
+                    busy,
+                    whole_busy,
+                    error,
+                    whole,
+                    whole_chunks,
+                    ..
+                } => {
+                    *busy = false;
+                    *whole_busy = false;
+                    *error = Some(TOOL_RESULT_BUSY.to_owned());
+                    if whole.is_some() {
+                        *whole = None;
+                        *whole_chunks = 0;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn reset_context_edit(&mut self) {
@@ -8534,6 +8911,7 @@ impl App for NativeApp {
                         self.composer.pending_skill_ids = None;
                         self.composer.pending_auto_compaction = None;
                         self.composer.auto_compaction.reset();
+                        self.reset_tool_result();
                         self.reset_reasoning();
                         self.reset_branch_summary();
                         self.session_branch_summary_read = false;
@@ -10463,6 +10841,179 @@ impl App for NativeApp {
                         });
                     }
                 }
+                UiEvent::ToolResultRead {
+                    generation,
+                    thread_id,
+                    item_id,
+                    sha256,
+                    cursor,
+                    request_id,
+                    result,
+                } => {
+                    let target = self.tool_result_target.as_ref();
+                    if !accepts_tool_result(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.tool_result_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &item_id,
+                        target.map(|target| target.item_id.as_str()),
+                        &sha256,
+                        target.map(|target| target.reference.sha256.as_str()),
+                        cursor.as_deref(),
+                        self.tool_result_pending_cursor
+                            .as_ref()
+                            .map(|pending| pending.as_deref()),
+                    ) {
+                        continue;
+                    }
+                    let whole = self.tool_result_pending_whole;
+                    self.tool_result_pending_cursor = None;
+                    self.tool_result_pending_whole = false;
+                    match result {
+                        Ok(chunk) => {
+                            if whole {
+                                let reference = match &self.tool_result_state {
+                                    ToolResultState::Loaded { reference, .. } => reference.clone(),
+                                    _ => continue,
+                                };
+                                let accepted = match &self.tool_result_state {
+                                    ToolResultState::Loaded {
+                                        whole,
+                                        whole_chunks,
+                                        ..
+                                    } => {
+                                        let expected = whole
+                                            .as_ref()
+                                            .map(|text| text.chars().count() as u64)
+                                            .unwrap_or(0);
+                                        whole_result_accepts(
+                                            &reference,
+                                            expected,
+                                            &chunk,
+                                            *whole_chunks,
+                                        )
+                                    }
+                                    _ => continue,
+                                };
+                                let mut next_request: Option<Option<String>> = None;
+                                let mut failure: Option<&'static str> = None;
+                                let mut finished = false;
+                                if let ToolResultState::Loaded {
+                                    whole,
+                                    whole_busy,
+                                    whole_copied,
+                                    whole_chunks,
+                                    ..
+                                } = &mut self.tool_result_state
+                                {
+                                    match accepted {
+                                        Ok(()) => {
+                                            whole
+                                                .get_or_insert_with(String::new)
+                                                .push_str(&chunk.text);
+                                            *whole_chunks += 1;
+                                            if let Some(next) = chunk.next_cursor.clone() {
+                                                next_request = Some(Some(next));
+                                            } else {
+                                                *whole_busy = false;
+                                                *whole_copied = false;
+                                                finished = true;
+                                            }
+                                        }
+                                        Err(message) => {
+                                            *whole_busy = false;
+                                            *whole = None;
+                                            *whole_chunks = 0;
+                                            failure = Some(message);
+                                        }
+                                    }
+                                }
+                                if let Some(message) = failure {
+                                    if let ToolResultState::Loaded { error, .. } =
+                                        &mut self.tool_result_state
+                                    {
+                                        *error = Some(message.to_owned());
+                                    }
+                                } else if let Some(next_cursor) = next_request {
+                                    let target = target.cloned();
+                                    if let Some(target) = target {
+                                        self.request_tool_result(&target, next_cursor, true);
+                                    }
+                                } else if finished {
+                                    if let ToolResultState::Loaded { error, .. } =
+                                        &mut self.tool_result_state
+                                    {
+                                        *error = None;
+                                    }
+                                }
+                            } else if let ToolResultState::Loaded {
+                                chunk: previous,
+                                cursor: previous_cursor,
+                                history,
+                                busy,
+                                error,
+                                notice,
+                                whole,
+                                whole_chunks,
+                                ..
+                            } = &mut self.tool_result_state
+                            {
+                                *busy = false;
+                                *error = None;
+                                *notice = None;
+                                if cursor.is_none() {
+                                    history.clear();
+                                    *whole = None;
+                                    *whole_chunks = 0;
+                                } else {
+                                    history.push(previous_cursor.clone());
+                                }
+                                *previous = chunk;
+                                *previous_cursor = cursor;
+                            }
+                        }
+                        Err(error) => {
+                            let message = tool_result_chunk_error_text(&error);
+                            let hides = tool_result_error_hides_chunk(message);
+                            let reference = match &self.tool_result_state {
+                                ToolResultState::Loaded { reference, .. }
+                                | ToolResultState::Failed { reference, .. } => {
+                                    Some(reference.clone())
+                                }
+                                _ => None,
+                            };
+                            if let ToolResultState::Loaded {
+                                busy,
+                                whole_busy,
+                                error,
+                                whole,
+                                whole_chunks,
+                                ..
+                            } = &mut self.tool_result_state
+                            {
+                                *busy = false;
+                                *whole_busy = false;
+                                *error = Some(message.to_owned());
+                                if hides || whole.is_some() {
+                                    *whole = None;
+                                    *whole_chunks = 0;
+                                }
+                            }
+                            if hides {
+                                if let Some(reference) = reference {
+                                    self.tool_result_state = ToolResultState::Failed {
+                                        reference,
+                                        error: message.to_owned(),
+                                        uncertain: true,
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
                 UiEvent::CompactPlanRead {
                     generation,
                     thread_id,
@@ -10665,6 +11216,7 @@ impl App for NativeApp {
         let mut compaction_start_open = false;
         let mut compaction_abort_open = false;
         let mut context_edit_open = false;
+        let mut open_tool_result: Option<ToolResultTarget> = None;
         let mut refresh_usage = false;
         let mut refresh_export = false;
         let mut task_check_submit = false;
@@ -10694,6 +11246,11 @@ impl App for NativeApp {
             && ui.is_dialog_open("auto-compaction")
         {
             ui.close_dialog("auto-compaction");
+        }
+        if (self.selected_thread.is_none() || !matches!(self.state, ConnectionState::Ready))
+            && ui.is_dialog_open("tool-result")
+        {
+            ui.close_dialog("tool-result");
         }
         if self.queue_remove_target.is_none() && ui.is_dialog_open("queue-remove") {
             ui.close_dialog("queue-remove");
@@ -10877,6 +11434,7 @@ impl App for NativeApp {
                                 },
                                 &mut reasoning_request,
                                 &mut model_request,
+                                &mut open_tool_result,
                                 skill_choices.as_deref(),
                                 skill_selection_valid,
                                 match self.detail {
@@ -11938,6 +12496,133 @@ impl App for NativeApp {
                         }
                     }
                 }
+            }
+        }
+        if let Some(target) = open_tool_result {
+            if self.selected_thread.as_deref() == Some(target.thread_id.as_str()) {
+                self.tool_result_target = Some(target.clone());
+                self.tool_result_state = ToolResultState::Loading;
+                self.tool_result_open = true;
+                if !ui.is_dialog_open("tool-result") {
+                    ui.open_dialog("tool-result");
+                }
+                self.request_tool_result(&target, None, false);
+            }
+        }
+        if self.tool_result_open && self.selected_thread.is_some() {
+            if !ui.is_dialog_open("tool-result") {
+                ui.open_dialog("tool-result");
+            }
+            let action = render_tool_result_dialog(ui, true, &self.tool_result_state);
+            match action {
+                ToolResultAction::None => {}
+                ToolResultAction::Close => {
+                    self.reset_tool_result();
+                    ui.close_dialog("tool-result");
+                }
+                ToolResultAction::First => {
+                    if let Some(target) = self.tool_result_target.clone() {
+                        self.request_tool_result(&target, None, false);
+                    }
+                }
+                ToolResultAction::Retry => {
+                    let target = self.tool_result_target.clone();
+                    let cursor = match &self.tool_result_state {
+                        ToolResultState::Loaded { cursor, .. } => cursor.clone(),
+                        _ => None,
+                    };
+                    if matches!(self.tool_result_state, ToolResultState::Failed { .. }) {
+                        self.tool_result_state = ToolResultState::Loading;
+                    }
+                    if let Some(target) = target {
+                        self.request_tool_result(&target, cursor, false);
+                    }
+                }
+                ToolResultAction::Prev => {
+                    let target = self.tool_result_target.clone();
+                    let previous = match &mut self.tool_result_state {
+                        ToolResultState::Loaded { history, .. } => history.pop(),
+                        _ => None,
+                    };
+                    if let (Some(target), Some(previous)) = (target, previous) {
+                        self.request_tool_result(&target, previous, false);
+                    }
+                }
+                ToolResultAction::Next => {
+                    let target = self.tool_result_target.clone();
+                    let next = match &self.tool_result_state {
+                        ToolResultState::Loaded { chunk, .. } => chunk.next_cursor.clone(),
+                        _ => None,
+                    };
+                    if let (Some(target), Some(next)) = (target, next) {
+                        self.request_tool_result(&target, Some(next), false);
+                    }
+                }
+                ToolResultAction::CopyWhole => {
+                    if let (
+                        Some(target),
+                        ToolResultState::Loaded {
+                            whole: None,
+                            whole_busy: false,
+                            ..
+                        },
+                    ) = (self.tool_result_target.clone(), &self.tool_result_state)
+                    {
+                        match whole_result_precheck(&target.reference) {
+                            Ok(()) => {
+                                if let ToolResultState::Loaded {
+                                    whole,
+                                    whole_copied,
+                                    whole_chunks,
+                                    error,
+                                    notice,
+                                    ..
+                                } = &mut self.tool_result_state
+                                {
+                                    *whole = Some(String::new());
+                                    *whole_copied = false;
+                                    *whole_chunks = 0;
+                                    *error = None;
+                                    *notice = None;
+                                }
+                                self.request_tool_result(&target, None, true);
+                            }
+                            Err(message) => {
+                                if let ToolResultState::Loaded { error, .. } =
+                                    &mut self.tool_result_state
+                                {
+                                    *error = Some(message.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                ToolResultAction::CopyChunk => {
+                    if let ToolResultState::Loaded { chunk, .. } = &self.tool_result_state {
+                        ui.copy_text(chunk.text.clone());
+                    }
+                }
+            }
+        }
+        let whole_to_copy = match &self.tool_result_state {
+            ToolResultState::Loaded {
+                whole: Some(text),
+                whole_copied: false,
+                whole_busy: false,
+                ..
+            } => Some(text.clone()),
+            _ => None,
+        };
+        if let Some(text) = whole_to_copy {
+            ui.copy_text(text);
+            if let ToolResultState::Loaded {
+                whole_copied,
+                notice,
+                ..
+            } = &mut self.tool_result_state
+            {
+                *whole_copied = true;
+                *notice = Some("已读取完整结果并复制到剪贴板。".to_owned());
             }
         }
         if ui.is_dialog_open("reasoning") {
@@ -14143,6 +14828,7 @@ mod tests {
                 id: "item-1".into(),
                 label: "用户".into(),
                 text: "a".into(),
+                result_ref: None,
             }],
             next_cursor: None,
             raw_count: 1,
