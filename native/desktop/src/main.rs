@@ -13,6 +13,7 @@ use cpui::{App, AppControl, Options, Style, Ui, Waker, Window};
 use cpui_notify::{Notification, Notifications, Permission};
 use serde_json::{Value, json};
 
+mod branch_endpoints;
 mod capability;
 mod compact_plan;
 mod compaction_control;
@@ -67,6 +68,11 @@ use approval_notify::{
     parse_approval_requested,
 };
 use auto_compaction::{AutoCompactionState, CompactionOverride};
+use branch_endpoints::{
+    BRANCHES_BUSY, BRANCHES_FAILED, BRANCHES_LEAF_DRIFT, BranchEndpointAccumulator,
+    BranchEndpointsView, accepts_branches_read, branch_cursor_accepts, branch_endpoint_params,
+    branch_status_label, branches_error_text, parse_branch_endpoint_page,
+};
 use branch_summary::{
     BRANCH_SUMMARY_FAILED, BranchSummaryBody, accepts_branch_summary_read,
     branch_summary_error_text, branch_summary_read_params, parse_branch_summary_read,
@@ -290,6 +296,7 @@ enum WorkbenchView {
     RuntimeResources,
     ConnectionReport,
     LeafState,
+    BranchEndpoints,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -618,6 +625,14 @@ enum LeafStateState {
     Idle,
     Loading,
     Loaded(LeafStateView),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum BranchEndpointsState {
+    Idle,
+    Loading,
+    Loaded(BranchEndpointsView),
     Failed(String),
 }
 
@@ -1110,6 +1125,11 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    ReadBranchEndpoints {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1330,6 +1350,8 @@ enum UiEvent {
         session_branch_summary_read: bool,
         thread_export: bool,
         session_leaf: bool,
+        session_branch_tree: bool,
+        session_branch_views: bool,
     },
     BranchSummaryRead {
         generation: u64,
@@ -1396,6 +1418,12 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<LeafStateView, String>,
+    },
+    BranchEndpointsRead {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<BranchEndpointsView, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -1557,6 +1585,8 @@ struct HarnessProcess {
     session_branch_summary_read: bool,
     thread_export: bool,
     session_leaf: bool,
+    session_branch_tree: bool,
+    session_branch_views: bool,
 }
 
 #[derive(Debug)]
@@ -1981,6 +2011,8 @@ impl HarnessProcess {
             session_branch_summary_read: false,
             thread_export: false,
             session_leaf: false,
+            session_branch_tree: false,
+            session_branch_views: false,
         };
         let stdin = process
             .child
@@ -2144,6 +2176,8 @@ impl HarnessProcess {
             initialize["capabilities"]["sessionBranchSummaryRead"] == true;
         self.thread_export = initialize["capabilities"]["threadExport"] == true;
         self.session_leaf = initialize["capabilities"]["sessionLeaf"] == true;
+        self.session_branch_tree = initialize["capabilities"]["sessionBranchTree"] == true;
+        self.session_branch_views = initialize["capabilities"]["sessionBranchViews"] == true;
         self.notify("initialized", json!({}))
             .map_err(ThreadListError::Connection)?;
         self.list_threads_page(archived, None)
@@ -2627,6 +2661,47 @@ impl HarnessProcess {
             )
             .map_err(|error| leaf_error_text(&error).to_owned())?;
         parse_leaf_state(&response, thread_id)
+    }
+
+    fn read_branch_endpoints(&mut self, thread_id: &str) -> Result<BranchEndpointsView, String> {
+        for attempt in 0..=1 {
+            let mut accumulator = BranchEndpointAccumulator::new();
+            let mut cursor: Option<String> = None;
+            let mut seen_cursors: Vec<String> = Vec::new();
+            let drifted = 'pages: loop {
+                let response = self
+                    .request_with_error(
+                        "thread/branches/list",
+                        branch_endpoint_params(thread_id, cursor.as_deref()),
+                        REQUEST_TIMEOUT,
+                    )
+                    .map_err(|error| branches_error_text(&error).to_owned())?;
+                let page =
+                    parse_branch_endpoint_page(&response, thread_id).map_err(str::to_owned)?;
+                let next_cursor = page.next_cursor.clone();
+                if let Err(error) = accumulator.push_page(page) {
+                    if error == BRANCHES_LEAF_DRIFT {
+                        break 'pages true;
+                    }
+                    return Err(error.to_owned());
+                }
+                let Some(next) = next_cursor else {
+                    return Ok(accumulator.finish(false));
+                };
+                if !branch_cursor_accepts(&next, cursor.as_deref(), &seen_cursors) {
+                    return Err(branch_endpoints::BRANCHES_CURSOR_INVALID.to_owned());
+                }
+                if accumulator.pages() >= branch_endpoints::MAX_PAGES {
+                    return Ok(accumulator.finish(true));
+                }
+                seen_cursors.push(next.clone());
+                cursor = Some(next);
+            };
+            if drifted && attempt == 1 {
+                return Err(BRANCHES_LEAF_DRIFT.to_owned());
+            }
+        }
+        Err(BRANCHES_LEAF_DRIFT.to_owned())
     }
 
     fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
@@ -4978,6 +5053,8 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         session_branch_summary_read: child.session_branch_summary_read,
                         thread_export: child.thread_export,
                         session_leaf: child.session_leaf,
+                        session_branch_tree: child.session_branch_tree,
+                        session_branch_views: child.session_branch_views,
                     });
                     if let Some(waker) = &waker {
                         waker.wake();
@@ -5426,6 +5503,27 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         .ok_or_else(|| LEAF_FAILED.to_owned())
                         .and_then(|child| child.read_leaf_state(&thread_id));
                     let _ = events.send(UiEvent::LeafStateRead {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadBranchEndpoints {
+                generation: requested,
+                thread_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| BRANCHES_FAILED.to_owned())
+                        .and_then(|child| child.read_branch_endpoints(&thread_id));
+                    let _ = events.send(UiEvent::BranchEndpointsRead {
                         generation,
                         thread_id,
                         request_id,
@@ -8784,6 +8882,10 @@ struct NativeApp {
     connection_request_id: u64,
     leaf_state: LeafStateState,
     leaf_request_id: u64,
+    branch_endpoints_state: BranchEndpointsState,
+    branch_endpoints_request_id: u64,
+    session_branch_tree: bool,
+    session_branch_views: bool,
     thread_export: bool,
     branch_summary_state: BranchSummaryState,
     branch_summary_request_id: u64,
@@ -8973,6 +9075,10 @@ impl NativeApp {
             connection_request_id: 0,
             leaf_state: LeafStateState::Idle,
             leaf_request_id: 0,
+            branch_endpoints_state: BranchEndpointsState::Idle,
+            branch_endpoints_request_id: 0,
+            session_branch_tree: false,
+            session_branch_views: false,
             thread_export: false,
             branch_summary_state: BranchSummaryState::Idle,
             branch_summary_request_id: 0,
@@ -9045,6 +9151,11 @@ impl NativeApp {
         self.leaf_state = LeafStateState::Idle;
     }
 
+    fn reset_branch_endpoints(&mut self) {
+        self.branch_endpoints_request_id = self.branch_endpoints_request_id.wrapping_add(1);
+        self.branch_endpoints_state = BranchEndpointsState::Idle;
+    }
+
     fn reset_export(&mut self) {
         self.export_request_id = self.export_request_id.wrapping_add(1);
         self.export_state = ExportState::Idle;
@@ -9082,6 +9193,7 @@ impl NativeApp {
         self.reset_runtime_resources();
         self.reset_connection_report();
         self.reset_leaf_state();
+        self.reset_branch_endpoints();
         self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -9155,6 +9267,7 @@ impl NativeApp {
         self.reset_recovery();
         self.reset_runtime_resources();
         self.reset_leaf_state();
+        self.reset_branch_endpoints();
         self.reset_branch_summary();
         self.reset_instructions();
         let request_id = self.request_id;
@@ -9642,7 +9755,10 @@ impl App for NativeApp {
                         self.reset_runtime_resources();
                         self.reset_connection_report();
                         self.reset_leaf_state();
+                        self.reset_branch_endpoints();
                         self.session_leaf = false;
+                        self.session_branch_tree = false;
+                        self.session_branch_views = false;
                         self.thread_export = false;
                     }
                     let failed_queue_get_target =
@@ -10952,6 +11068,8 @@ impl App for NativeApp {
                     session_branch_summary_read,
                     thread_export,
                     session_leaf,
+                    session_branch_tree,
+                    session_branch_views,
                 } => {
                     if !accepts_event(
                         generation,
@@ -10967,6 +11085,8 @@ impl App for NativeApp {
                     self.session_branch_summary_read = session_branch_summary_read;
                     self.thread_export = thread_export;
                     self.session_leaf = session_leaf;
+                    self.session_branch_tree = session_branch_tree;
+                    self.session_branch_views = session_branch_views;
                     if let CapabilityState::Loaded { snapshot, .. } = &self.capability_state {
                         let defaults = snapshot.config.as_ref().and_then(compaction_defaults);
                         self.composer.auto_compaction.sync_defaults(defaults);
@@ -11264,6 +11384,27 @@ impl App for NativeApp {
                     self.leaf_state = match result {
                         Ok(view) => LeafStateState::Loaded(view),
                         Err(message) => LeafStateState::Failed(message),
+                    };
+                }
+                UiEvent::BranchEndpointsRead {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_branches_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.branch_endpoints_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.branch_endpoints_state = match result {
+                        Ok(view) => BranchEndpointsState::Loaded(view),
+                        Err(message) => BranchEndpointsState::Failed(message),
                     };
                 }
                 UiEvent::UsageRead {
@@ -12271,6 +12412,7 @@ impl App for NativeApp {
         let mut refresh_resources = false;
         let mut refresh_connection = false;
         let mut refresh_leaf = false;
+        let mut refresh_branch_endpoints = false;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12432,6 +12574,7 @@ impl App for NativeApp {
                             (WorkbenchView::RuntimeResources, "运行资源"),
                             (WorkbenchView::ConnectionReport, "连接报告"),
                             (WorkbenchView::LeafState, "分支位置"),
+                            (WorkbenchView::BranchEndpoints, "分支端点"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12650,6 +12793,15 @@ impl App for NativeApp {
                                 self.session_leaf,
                                 &self.leaf_state,
                                 &mut refresh_leaf,
+                            ),
+                            WorkbenchView::BranchEndpoints => render_branch_endpoints_panel(
+                                ui,
+                                self.selected_thread.as_deref(),
+                                self.session_leaf
+                                    && self.session_branch_tree
+                                    && self.session_branch_views,
+                                &self.branch_endpoints_state,
+                                &mut refresh_branch_endpoints,
                             ),
                         }
                     };
@@ -13528,6 +13680,38 @@ impl App for NativeApp {
                         .is_err()
                     {
                         self.leaf_state = LeafStateState::Failed(LEAF_BUSY.to_owned());
+                    }
+                }
+            }
+        }
+        if matches!(self.view, WorkbenchView::BranchEndpoints)
+            && matches!(self.state, ConnectionState::Ready)
+            && self.selected_thread.is_some()
+            && self.session_leaf
+            && self.session_branch_tree
+            && self.session_branch_views
+            && matches!(self.branch_endpoints_state, BranchEndpointsState::Idle)
+        {
+            refresh_branch_endpoints = true;
+        }
+        if refresh_branch_endpoints && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                if self.session_leaf && self.session_branch_tree && self.session_branch_views {
+                    self.branch_endpoints_request_id =
+                        self.branch_endpoints_request_id.wrapping_add(1);
+                    let request_id = self.branch_endpoints_request_id;
+                    self.branch_endpoints_state = BranchEndpointsState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadBranchEndpoints {
+                            generation: self.generation,
+                            thread_id,
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.branch_endpoints_state =
+                            BranchEndpointsState::Failed(BRANCHES_BUSY.to_owned());
                     }
                 }
             }
@@ -16792,6 +16976,106 @@ fn render_leaf_state_panel(
                         view.active_turn_ids.len(),
                         view.active_turn_count
                     ));
+                }
+            });
+        }
+    }
+}
+
+fn render_branch_endpoints_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    supported: bool,
+    state: &BranchEndpointsState,
+    refresh: &mut bool,
+) {
+    ui.text("分支端点（只读，不切换分支位置）");
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后查看分支端点。");
+        return;
+    }
+    if !supported {
+        ui.text(branch_endpoints::BRANCHES_UNSUPPORTED);
+        return;
+    }
+    let busy = matches!(state, BranchEndpointsState::Loading);
+    if ui
+        .button("刷新分支端点")
+        .aria_label("刷新分支端点")
+        .loading(busy)
+        .disabled(busy)
+        .clicked()
+        && !busy
+    {
+        *refresh = true;
+    }
+    match state {
+        BranchEndpointsState::Idle => {
+            ui.text("尚未读取分支端点。");
+        }
+        BranchEndpointsState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取分支端点…");
+            });
+        }
+        BranchEndpointsState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("读取分支端点失败");
+        }
+        BranchEndpointsState::Loaded(view) => {
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                ui.text(if view.branched {
+                    "已切换过分支位置"
+                } else {
+                    "未切换过分支位置"
+                });
+                ui.text(match &view.leaf_turn_id {
+                    Some(turn_id) => format!("当前回合：{turn_id}"),
+                    None => "当前回合：会话开头".to_owned(),
+                });
+                ui.text(format!("回合总数：{}", view.turn_count));
+                ui.text(if view.truncated {
+                    format!("分支端点：{} 个（仅显示前若干页）", view.endpoints.len())
+                } else {
+                    format!("分支端点：{} 个", view.endpoints.len())
+                });
+                if view.endpoints.is_empty() {
+                    ui.text("没有分支端点");
+                }
+                for endpoint in &view.endpoints {
+                    ui.key(format!("branch-endpoint-{}", endpoint.turn_id), |ui| {
+                        ui.text(format!(
+                            "{} · {} · 深度 {}",
+                            endpoint.turn_id,
+                            branch_status_label(endpoint.status.as_deref()),
+                            endpoint.depth
+                        ));
+                        ui.text(format!("分支起点：{}", endpoint.branch_turn_id));
+                        if let Some(fork_turn_id) = &endpoint.fork_turn_id {
+                            ui.text(format!("分叉自：{fork_turn_id}"));
+                        }
+                        if let Some(preview) = &endpoint.branch_input_preview {
+                            ui.text(format!("分支起点预览：{preview}"));
+                        }
+                        if let Some(preview) = &endpoint.input_preview {
+                            ui.text(format!("当前输入预览：{preview}"));
+                        }
+                        let mut markers = Vec::new();
+                        if endpoint.contains_leaf {
+                            markers.push("位于当前分支");
+                        }
+                        if endpoint.is_leaf {
+                            markers.push("当前位置");
+                        }
+                        if endpoint.selectable {
+                            markers.push("可切换");
+                        }
+                        if !markers.is_empty() {
+                            ui.text(markers.join(" · "));
+                        }
+                    });
                 }
             });
         }
