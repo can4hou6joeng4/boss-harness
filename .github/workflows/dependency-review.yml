@@ -27,5 +27,5 @@ jobs:
           # 仅放行已盘点且与 MIT 分发兼容的许可证；额外许可义务见 THIRD_PARTY_NOTICES.md。
           allow-licenses: 0BSD, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, BSD-3-Clause, CC0-1.0, CC-BY-4.0, ISC, MIT, MPL-2.0, Unicode-3.0, Zlib
           # GitHub 无法从 npm workspace lockfile 解析 license；这些仓库内包均在 manifests/lockfile 声明 MIT。
-          allow-dependencies-licenses: pkg:npm/boss-harness-desktop@0.2.0-rc.1753, pkg:npm/%40boss-harness/app-client@0.2.0-rc.1753, pkg:npm/%40boss-harness/protocol@0.2.0-rc.1753, pkg:npm/%40boss-harness/shared@0.2.0-rc.1753
+          allow-dependencies-licenses: pkg:npm/boss-harness-desktop@0.2.0-rc.1754, pkg:npm/%40boss-harness/app-client@0.2.0-rc.1754, pkg:npm/%40boss-harness/protocol@0.2.0-rc.1754, pkg:npm/%40boss-harness/shared@0.2.0-rc.1754
           fail-on-severity: high
