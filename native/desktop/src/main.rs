@@ -50,6 +50,7 @@ mod thread_search;
 mod thread_start;
 mod tool_result;
 mod turn;
+mod turn_read;
 mod usage;
 
 mod approval;
@@ -237,6 +238,10 @@ use turn::{
     TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event_where, apply_turn_status,
     enqueue_turn_event, parse_turn_status_notification,
 };
+use turn_read::{
+    TURN_READ_BUSY, TurnReadView, accepts_turn_read, parse_turn_read, turn_read_error_text,
+    turn_read_params, valid_turn_id,
+};
 use usage::{
     USAGE_BUSY, UsageAccumulator, UsageSnapshot, UsageView, accepts_usage_read, usage_display_text,
     usage_error_text, usage_page_params,
@@ -304,6 +309,7 @@ enum WorkbenchView {
     LeafState,
     BranchEndpoints,
     RequestSnapshots,
+    TurnRead,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -648,6 +654,14 @@ enum RequestSnapshotsState {
     Idle,
     Loading,
     Loaded(RequestSnapshotScanView),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum TurnReadState {
+    Idle,
+    Loading,
+    Loaded(TurnReadView),
     Failed(String),
 }
 
@@ -1149,6 +1163,12 @@ enum WorkerCommand {
         generation: u64,
         request_id: u64,
     },
+    ReadTurn {
+        generation: u64,
+        thread_id: String,
+        turn_id: String,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1448,6 +1468,13 @@ enum UiEvent {
         generation: u64,
         request_id: u64,
         result: Result<RequestSnapshotScanView, String>,
+    },
+    TurnRead {
+        generation: u64,
+        thread_id: String,
+        turn_id: String,
+        request_id: u64,
+        result: Result<TurnReadView, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -2674,6 +2701,17 @@ impl HarnessProcess {
             .request_with_error("connection/read", json!({}), REQUEST_TIMEOUT)
             .map_err(|error| connection_error_text(&error).to_owned())?;
         parse_connection_report(&response)
+    }
+
+    fn read_turn(&mut self, thread_id: &str, turn_id: &str) -> Result<TurnReadView, String> {
+        let response = self
+            .request_with_error(
+                "turn/read",
+                turn_read_params(thread_id, turn_id),
+                REQUEST_TIMEOUT,
+            )
+            .map_err(|error| turn_read_error_text(&error).to_owned())?;
+        parse_turn_read(&response, thread_id, turn_id)
     }
 
     fn read_request_snapshots(&mut self) -> Result<RequestSnapshotScanView, String> {
@@ -5557,6 +5595,29 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     let _ = events.send(UiEvent::BranchEndpointsRead {
                         generation,
                         thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadTurn {
+                generation: requested,
+                thread_id,
+                turn_id,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| TURN_READ_BUSY.to_owned())
+                        .and_then(|child| child.read_turn(&thread_id, &turn_id));
+                    let _ = events.send(UiEvent::TurnRead {
+                        generation,
+                        thread_id,
+                        turn_id,
                         request_id,
                         result,
                     });
@@ -8936,6 +8997,9 @@ struct NativeApp {
     branch_endpoints_request_id: u64,
     snapshots_state: RequestSnapshotsState,
     snapshots_request_id: u64,
+    turn_read_id: String,
+    turn_read_state: TurnReadState,
+    turn_read_request_id: u64,
     session_branch_tree: bool,
     session_branch_views: bool,
     thread_export: bool,
@@ -9131,6 +9195,9 @@ impl NativeApp {
             branch_endpoints_request_id: 0,
             snapshots_state: RequestSnapshotsState::Idle,
             snapshots_request_id: 0,
+            turn_read_id: String::new(),
+            turn_read_state: TurnReadState::Idle,
+            turn_read_request_id: 0,
             session_branch_tree: false,
             session_branch_views: false,
             thread_export: false,
@@ -9205,6 +9272,11 @@ impl NativeApp {
         self.snapshots_state = RequestSnapshotsState::Idle;
     }
 
+    fn reset_turn_read(&mut self) {
+        self.turn_read_request_id = self.turn_read_request_id.wrapping_add(1);
+        self.turn_read_state = TurnReadState::Idle;
+    }
+
     fn reset_leaf_state(&mut self) {
         self.leaf_request_id = self.leaf_request_id.wrapping_add(1);
         self.leaf_state = LeafStateState::Idle;
@@ -9252,6 +9324,7 @@ impl NativeApp {
         self.reset_runtime_resources();
         self.reset_connection_report();
         self.reset_request_snapshots();
+        self.reset_turn_read();
         self.reset_leaf_state();
         self.reset_branch_endpoints();
         self.reset_branch_summary();
@@ -9327,6 +9400,7 @@ impl NativeApp {
         self.reset_recovery();
         self.reset_runtime_resources();
         self.reset_request_snapshots();
+        self.reset_turn_read();
         self.reset_leaf_state();
         self.reset_branch_endpoints();
         self.reset_branch_summary();
@@ -9816,6 +9890,7 @@ impl App for NativeApp {
                         self.reset_runtime_resources();
                         self.reset_connection_report();
                         self.reset_request_snapshots();
+                        self.reset_turn_read();
                         self.reset_leaf_state();
                         self.reset_branch_endpoints();
                         self.session_leaf = false;
@@ -11487,6 +11562,30 @@ impl App for NativeApp {
                         Err(message) => RequestSnapshotsState::Failed(message),
                     };
                 }
+                UiEvent::TurnRead {
+                    generation,
+                    thread_id,
+                    turn_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_turn_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.turn_read_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                        &turn_id,
+                        &self.turn_read_id,
+                    ) {
+                        continue;
+                    }
+                    self.turn_read_state = match result {
+                        Ok(view) => TurnReadState::Loaded(view),
+                        Err(message) => TurnReadState::Failed(message),
+                    };
+                }
                 UiEvent::UsageRead {
                     generation,
                     thread_id,
@@ -12494,6 +12593,7 @@ impl App for NativeApp {
         let mut refresh_leaf = false;
         let mut refresh_branch_endpoints = false;
         let mut refresh_snapshots = false;
+        let mut turn_read_submit = false;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12657,6 +12757,7 @@ impl App for NativeApp {
                             (WorkbenchView::LeafState, "分支位置"),
                             (WorkbenchView::BranchEndpoints, "分支端点"),
                             (WorkbenchView::RequestSnapshots, "请求快照"),
+                            (WorkbenchView::TurnRead, "回合读取"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12890,6 +12991,14 @@ impl App for NativeApp {
                                 &self.snapshots_state,
                                 &mut refresh_snapshots,
                             ),
+                            WorkbenchView::TurnRead => {
+                                turn_read_submit = render_turn_read_panel(
+                                    ui,
+                                    self.selected_thread.as_deref(),
+                                    &mut self.turn_read_id,
+                                    &self.turn_read_state,
+                                );
+                            }
                         }
                     };
                     if wide {
@@ -13808,6 +13917,29 @@ impl App for NativeApp {
             && matches!(self.snapshots_state, RequestSnapshotsState::Idle)
         {
             refresh_snapshots = true;
+        }
+        if turn_read_submit && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                if !valid_turn_id(&self.turn_read_id) {
+                    self.turn_read_state =
+                        TurnReadState::Failed(turn_read::TURN_READ_INVALID_ID.to_owned());
+                } else {
+                    self.turn_read_request_id = self.turn_read_request_id.wrapping_add(1);
+                    self.turn_read_state = TurnReadState::Loading;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::ReadTurn {
+                            generation: self.generation,
+                            thread_id,
+                            turn_id: self.turn_read_id.clone(),
+                            request_id: self.turn_read_request_id,
+                        })
+                        .is_err()
+                    {
+                        self.turn_read_state = TurnReadState::Failed(TURN_READ_BUSY.to_owned());
+                    }
+                }
+            }
         }
         if refresh_snapshots && !selection_changed {
             self.snapshots_request_id = self.snapshots_request_id.wrapping_add(1);
@@ -17188,6 +17320,95 @@ fn render_branch_endpoints_panel(
             });
         }
     }
+}
+
+fn render_turn_read_panel(
+    ui: &mut Ui<'_>,
+    selected_thread: Option<&str>,
+    turn_id: &mut String,
+    state: &TurnReadState,
+) -> bool {
+    ui.text("回合读取（只读，不恢复、不重放、不编辑）");
+    if selected_thread.is_none() {
+        ui.text("选择一个会话后读取回合");
+        return false;
+    }
+    ui.text_input(turn_id).placeholder("回合标识");
+    let valid = valid_turn_id(turn_id);
+    if !turn_id.is_empty() && !valid {
+        ui.text("回合标识需以字母或数字开头，仅含字母、数字、下划线和连字符，最长 128 个字符。");
+    }
+    let busy = matches!(state, TurnReadState::Loading);
+    let mut submit = false;
+    if ui
+        .button("读取回合")
+        .loading(busy)
+        .disabled(busy || !valid)
+        .clicked()
+        && !busy
+        && valid
+    {
+        submit = true;
+    }
+    match state {
+        TurnReadState::Idle => {}
+        TurnReadState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取回合…");
+            });
+        }
+        TurnReadState::Failed(message) => {
+            ui.alert(message.as_str()).danger().title("回合读取失败");
+        }
+        TurnReadState::Loaded(view) => {
+            ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                ui.text(format!("回合 {} · {}", view.turn_id, view.status));
+                if let Some(model) = &view.model {
+                    ui.text(format!("模型：{model}"));
+                }
+                let completed = view.completed_at.as_deref().unwrap_or("未完成");
+                ui.text(format!(
+                    "开始 {} · 更新 {} · 完成 {}",
+                    view.started_at, view.updated_at, completed
+                ));
+                ui.text(format!("条目：{} 个", view.item_count));
+                for item in &view.items {
+                    ui.key(format!("turn-item-{}", item.id), |ui| {
+                        ui.text(format!("{} · {}", item.label, item.id));
+                        if !item.text.is_empty() {
+                            let suffix = if item.text_truncated {
+                                "（已截断）"
+                            } else {
+                                ""
+                            };
+                            ui.text(format!("{}{}", item.text, suffix));
+                        }
+                        if !item.thinking.is_empty() {
+                            let suffix = if item.thinking_truncated {
+                                "（已截断）"
+                            } else {
+                                ""
+                            };
+                            ui.text(format!("思考：{}{}", item.thinking, suffix));
+                        }
+                        if let Some(chars) = item.text_ref_chars {
+                            ui.text(format!(
+                                "正文引用：{chars} 字符（分段内容请用会话内容查看）"
+                            ));
+                        }
+                        if let Some(chars) = item.thinking_ref_chars {
+                            ui.text(format!("思考引用：{chars} 字符"));
+                        }
+                        if let Some(chars) = item.result_ref_chars {
+                            ui.text(format!("结果引用：{chars} 字符"));
+                        }
+                    });
+                }
+            });
+        }
+    }
+    submit
 }
 
 fn render_request_snapshots_panel(
