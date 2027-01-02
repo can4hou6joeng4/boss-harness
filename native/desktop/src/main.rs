@@ -35,6 +35,7 @@ mod queue_steer;
 mod queue_update;
 mod reasoning;
 mod recovery;
+mod runtime_resources;
 mod skill_write;
 mod skills;
 mod stream;
@@ -180,6 +181,11 @@ use recovery::{
     RECOVERY_BUSY, RecoveryView, accepts_recovery_read, candidate_display_title,
     candidate_reason_code, parse_recovery_list, recovery_error_text,
 };
+use runtime_resources::{
+    RESOURCES_BUSY, RuntimeResourcesView, accepts_runtime_resources_read, duration_text,
+    owner_kind_label, owner_state_label, parse_runtime_resources, resources_error_text,
+    resources_phase_label, resources_phase_status_label, short_id,
+};
 use stream::{StreamDelta, StreamState};
 use task_check::{
     TASK_CHECK_BUSY, TASK_CHECK_INVALID_ID, TaskCheck, TaskKind, accepts_task_check,
@@ -272,6 +278,7 @@ enum WorkbenchView {
     Skills,
     Search,
     Recovery,
+    RuntimeResources,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -576,6 +583,14 @@ enum RecoveryState {
     Idle,
     Loading,
     Loaded(RecoveryView),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+enum RuntimeResourcesState {
+    Idle,
+    Loading,
+    Loaded(RuntimeResourcesView),
     Failed(String),
 }
 
@@ -1055,6 +1070,10 @@ enum WorkerCommand {
         generation: u64,
         request_id: u64,
     },
+    ReadRuntimeResources {
+        generation: u64,
+        request_id: u64,
+    },
     ReadUsage {
         generation: u64,
         thread_id: String,
@@ -1324,6 +1343,11 @@ enum UiEvent {
         generation: u64,
         request_id: u64,
         result: Result<RecoveryView, String>,
+    },
+    RuntimeResourcesRead {
+        generation: u64,
+        request_id: u64,
+        result: Result<RuntimeResourcesView, String>,
     },
     ReasoningRead {
         generation: u64,
@@ -2527,6 +2551,13 @@ impl HarnessProcess {
             .request_with_error("recovery/list", json!({}), REQUEST_TIMEOUT)
             .map_err(|error| recovery_error_text(&error).to_owned())?;
         parse_recovery_list(&response)
+    }
+
+    fn read_runtime_resources(&mut self) -> Result<RuntimeResourcesView, String> {
+        let response = self
+            .request_with_error("runtime/resources/read", json!({}), REQUEST_TIMEOUT)
+            .map_err(|error| resources_error_text(&error).to_owned())?;
+        parse_runtime_resources(&response)
     }
 
     fn read_usage(&mut self, thread_id: &str, view: UsageView) -> Result<UsageSnapshot, String> {
@@ -5267,6 +5298,25 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         .ok_or_else(|| recovery::RECOVERY_FAILED.to_owned())
                         .and_then(|child| child.read_recovery());
                     let _ = events.send(UiEvent::RecoveryRead {
+                        generation,
+                        request_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::ReadRuntimeResources {
+                generation: requested,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or_else(|| runtime_resources::RESOURCES_FAILED.to_owned())
+                        .and_then(|child| child.read_runtime_resources());
+                    let _ = events.send(UiEvent::RuntimeResourcesRead {
                         generation,
                         request_id,
                         result,
@@ -8618,6 +8668,8 @@ struct NativeApp {
     recovery_state: RecoveryState,
     recovery_request_id: u64,
     recovery_message: Option<String>,
+    resources_state: RuntimeResourcesState,
+    resources_request_id: u64,
     thread_export: bool,
     branch_summary_state: BranchSummaryState,
     branch_summary_request_id: u64,
@@ -8800,6 +8852,8 @@ impl NativeApp {
             recovery_state: RecoveryState::Idle,
             recovery_request_id: 0,
             recovery_message: None,
+            resources_state: RuntimeResourcesState::Idle,
+            resources_request_id: 0,
             thread_export: false,
             branch_summary_state: BranchSummaryState::Idle,
             branch_summary_request_id: 0,
@@ -8856,6 +8910,11 @@ impl NativeApp {
         self.recovery_message = None;
     }
 
+    fn reset_runtime_resources(&mut self) {
+        self.resources_request_id = self.resources_request_id.wrapping_add(1);
+        self.resources_state = RuntimeResourcesState::Idle;
+    }
+
     fn reset_export(&mut self) {
         self.export_request_id = self.export_request_id.wrapping_add(1);
         self.export_state = ExportState::Idle;
@@ -8890,6 +8949,7 @@ impl NativeApp {
         self.reset_compaction_job();
         self.reset_task_check();
         self.reset_recovery();
+        self.reset_runtime_resources();
         self.reset_branch_summary();
         self.reset_instructions();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
@@ -8961,6 +9021,7 @@ impl NativeApp {
         self.reset_compaction_job();
         self.reset_task_check();
         self.reset_recovery();
+        self.reset_runtime_resources();
         self.reset_branch_summary();
         self.reset_instructions();
         let request_id = self.request_id;
@@ -9445,6 +9506,7 @@ impl App for NativeApp {
                         self.reset_compaction_control();
                         self.reset_task_check();
                         self.reset_recovery();
+                        self.reset_runtime_resources();
                         self.thread_export = false;
                     }
                     let failed_queue_get_target =
@@ -11009,6 +11071,24 @@ impl App for NativeApp {
                         Err(message) => RecoveryState::Failed(message),
                     };
                 }
+                UiEvent::RuntimeResourcesRead {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_runtime_resources_read(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.resources_request_id,
+                    ) {
+                        continue;
+                    }
+                    self.resources_state = match result {
+                        Ok(view) => RuntimeResourcesState::Loaded(view),
+                        Err(message) => RuntimeResourcesState::Failed(message),
+                    };
+                }
                 UiEvent::UsageRead {
                     generation,
                     thread_id,
@@ -12011,6 +12091,7 @@ impl App for NativeApp {
         let mut task_check_submit = false;
         let mut refresh_recovery = false;
         let mut open_recovery_thread: Option<String> = None;
+        let mut refresh_resources = false;
         let mut compaction_job_submit = false;
         let mut refresh_instructions = false;
         let mut instructions_open = self.instructions_open;
@@ -12169,6 +12250,7 @@ impl App for NativeApp {
                             (WorkbenchView::Skills, "技能目录"),
                             (WorkbenchView::Search, "会话搜索"),
                             (WorkbenchView::Recovery, "恢复清单"),
+                            (WorkbenchView::RuntimeResources, "运行资源"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -12365,6 +12447,13 @@ impl App for NativeApp {
                                     self.recovery_message.as_deref(),
                                     &mut refresh_recovery,
                                     &mut open_recovery_thread,
+                                );
+                            }
+                            WorkbenchView::RuntimeResources => {
+                                render_runtime_resources_panel(
+                                    ui,
+                                    &self.resources_state,
+                                    &mut refresh_resources,
                                 );
                             }
                         }
@@ -13176,6 +13265,27 @@ impl App for NativeApp {
             } else {
                 self.recovery_message =
                     Some("该会话不在当前列表中，请刷新会话列表或重新连接后再试。".to_owned());
+            }
+        }
+        if matches!(self.view, WorkbenchView::RuntimeResources)
+            && matches!(self.state, ConnectionState::Ready)
+            && matches!(self.resources_state, RuntimeResourcesState::Idle)
+        {
+            refresh_resources = true;
+        }
+        if refresh_resources && !selection_changed {
+            self.resources_request_id = self.resources_request_id.wrapping_add(1);
+            let request_id = self.resources_request_id;
+            self.resources_state = RuntimeResourcesState::Loading;
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadRuntimeResources {
+                    generation: self.generation,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.resources_state = RuntimeResourcesState::Failed(RESOURCES_BUSY.to_owned());
             }
         }
         match skills_action {
@@ -16212,6 +16322,150 @@ fn render_recovery_panel(
                     }
                 });
             }
+        }
+    }
+}
+
+fn render_runtime_resources_panel(
+    ui: &mut Ui<'_>,
+    state: &RuntimeResourcesState,
+    refresh: &mut bool,
+) {
+    let busy = matches!(state, RuntimeResourcesState::Loading);
+    if ui
+        .button("刷新运行资源")
+        .aria_label("刷新运行资源")
+        .loading(busy)
+        .disabled(busy)
+        .clicked()
+        && !busy
+    {
+        *refresh = true;
+    }
+    match state {
+        RuntimeResourcesState::Idle => {
+            ui.text("尚未读取运行资源。");
+        }
+        RuntimeResourcesState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取运行资源…");
+            });
+        }
+        RuntimeResourcesState::Failed(message) => {
+            ui.alert(message.as_str())
+                .danger()
+                .title("读取运行资源失败");
+        }
+        RuntimeResourcesState::Loaded(view) => {
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                ui.row().gap(16).children(|ui| {
+                    ui.text(format!(
+                        "并发业务回合：{} / {}",
+                        view.active_turn_count, view.turn_capacity
+                    ));
+                    ui.text(format!(
+                        "保留回合：{} / {}",
+                        view.retained_turn_count, view.max_retained_turns
+                    ));
+                    ui.text(if view.owners_truncated {
+                        format!(
+                            "运行中 owner：{}（可见 {}）",
+                            view.owner_count,
+                            view.owners.len()
+                        )
+                    } else {
+                        format!("运行中 owner：{}", view.owner_count)
+                    });
+                    ui.text(if view.waiters_truncated {
+                        format!(
+                            "容量等待：{}（可见 {}）",
+                            view.waiter_count,
+                            view.waiters.len()
+                        )
+                    } else {
+                        format!("容量等待：{}", view.waiter_count)
+                    });
+                });
+                ui.separator();
+                if view.owners.is_empty() {
+                    ui.text("当前没有运行中或收尾中的回合与摘要任务。");
+                } else {
+                    for owner in &view.owners {
+                        ui.key(format!("{}:{}", owner.kind, owner.id), |ui| {
+                            ui.text(format!(
+                                "{} · {}",
+                                owner_kind_label(&owner.kind),
+                                short_id(&owner.id)
+                            ));
+                            ui.text(format!(
+                                "会话 {} · {} · 已运行 {}",
+                                short_id(&owner.thread_id),
+                                owner_state_label(&owner.state),
+                                duration_text(owner.age_seconds())
+                            ));
+                            let flags = [
+                                owner.cancel_requested.then_some("已请求取消"),
+                                owner.abort_pending.then_some("中止待完成"),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                            if !flags.is_empty() {
+                                ui.text(flags);
+                            }
+                            let phase = [
+                                owner.phase.as_deref().map(resources_phase_label),
+                                owner
+                                    .phase_status
+                                    .as_deref()
+                                    .map(resources_phase_status_label),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                            if !phase.is_empty() {
+                                ui.text(phase);
+                            }
+                        });
+                    }
+                    if view.owners_truncated {
+                        ui.text(format!(
+                            "明细已按内核上限截断，仅显示 {} 项。",
+                            view.owners.len()
+                        ));
+                    }
+                }
+                ui.separator();
+                if view.waiters.is_empty() {
+                    ui.text("当前没有等待业务回合容量的会话。");
+                } else {
+                    for waiter in &view.waiters {
+                        ui.key(
+                            format!("waiter:{}:{}", waiter.thread_id, waiter.position),
+                            |ui| {
+                                ui.text(format!(
+                                    "第 {} 位 · 会话 {}",
+                                    waiter.position,
+                                    short_id(&waiter.thread_id)
+                                ));
+                                ui.text(format!(
+                                    "已等待 {}",
+                                    duration_text(waiter.waiting_seconds())
+                                ));
+                            },
+                        );
+                    }
+                    if view.waiters_truncated {
+                        ui.text(format!(
+                            "等待明细已按内核上限截断，仅显示 {} 项。",
+                            view.waiters.len()
+                        ));
+                    }
+                }
+            });
         }
     }
 }
