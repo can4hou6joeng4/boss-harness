@@ -1,3 +1,7 @@
+## 0.2.0-rc.1744 - 2027-01-02
+
+- 为 CPUI 原生输入区增加会话模型线路读取与切换（[Issue #5656](https://github.com/can4hou6joeng4/boss-harness/issues/5656)）：新增「模型线路」入口，调用 `model/list`（无参数）列出本地配置中 `configured` 且 `available` 的条目，仅展示 provider、模型标识与受限能力摘要；切换到不同于当前会话的条目时通过 `thread/model/set` 仅发送 `threadId`、`provider`、`model`，当前条目禁用（切换会重置推理档位）。目录与回执整体校验（`source` 为 `local-config`、严格布尔、非负安全整数能力上限、去重且受限的档位列表、`provider:id` 唯一、回执会话/线路/模型与请求一致），畸形整单拒绝并显示固定文案；错误映射固定文案且不回显 RPC 正文：`-32601` 不支持、`-32013` 且 `MODEL_PROVIDER_UNAVAILABLE`/`MODEL_ROUTE_UNAVAILABLE` 不可用、`-32602`/`-32003`/`-32004` 拒绝（`MODEL_SWITCH_QUEUE_PENDING` 提示先处理队列）、其余结果未确认并隐藏线路列表仅允许手动重新读取，绝不自动重试。事件绑定连接代际、选中会话、请求编号与请求线路/模型；`thread/model/updated` 通知仅更新当前选中会话线路；切换成功后重新读取推理设置并刷新目录，切换会话、清空或断开时重置。新增离线单测；候选号不代表已发布。
+
 ## 0.2.0-rc.1743 - 2027-01-02
 
 - 为 CPUI 原生上下文面板增加手动摘要启动与取消（[Issue #5654](https://github.com/can4hou6joeng4/boss-harness/issues/5654)）：压缩计划预览成功后提供「开始整理」按钮，确认弹窗展示来源条目、保留条目、估算保留 token 与截断回合，确认后调用 `context/compact/start`，仅发送 `threadId`、`throughTurnId`、`sourceDigest`（取自当前展示且属于选中会话的计划，不传 `model`/`keepRecentTokens`）；摘要任务面板对 `running` 且无 `reason` 的手动/自动任务提供「取消摘要」按钮，确认后调用 `context/compact/abort`（仅 `jobId`）。回执整体校验：启动任务与会话/截止回合/来源摘要匹配、任务标识不得复用旧任务、状态合法、非 `branchSummary`；取消回执 `aborted` 为严格布尔且任务与会话/来源摘要匹配；摘要在 `Debug` 中脱敏。错误映射固定文案且不回显 RPC 正文：明确拒绝（-32602/-32003/-32004/-32005）清除计划并要求重新预览后再启动，取消被拒后重新读取任务，`COMPACTION_JOB_NOT_FOUND` 明确提示任务不存在；未知结果隐藏操作并只允许手动重新预览/读取，不自动重试、不自动重复启动或取消。启动成功刷新上下文并展示新任务；事件绑定连接代际、选中会话、请求编号、任务标识与来源摘要，切换会话、清空或断开时重置并丢弃迟到回执。新增离线单测；候选号不代表已发布。
